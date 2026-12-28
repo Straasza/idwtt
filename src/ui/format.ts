@@ -10,15 +10,14 @@ export function formatStat(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
+/** Enemy rank using strictly our 15-color Xianxia palette. */
 export function formatEnemyRank(rank: number): { label: string; color: string } {
   const idx = Math.max(0, Math.min(ENEMY_RANK_LABELS.length - 1, Math.floor(rank)));
   const label = ENEMY_RANK_LABELS[idx] ?? "???";
-  let color = "#d0d0d0";
-  if (rank > 4 && rank <= 7) color = "#ffffff";
-  else if (rank > 7 && rank <= 10) color = "#9be3ff";
-  else if (rank > 10 && rank <= 13) color = "#98ff98";
-  else if (rank > 13 && rank <= 16) color = "#4cff4c";
-  else if (rank > 16) color = "#ffe54d";
+  let color = "#663524"; // walnut
+  if (rank > 4 && rank <= 10) color = "#3d757a"; // deep jade
+  else if (rank > 10 && rank <= 16) color = "#9e632f"; // bronze
+  else if (rank > 16) color = "#8c2a37"; // cinnabar
   return { label, color };
 }
 
@@ -38,9 +37,9 @@ export const SLOT_LABELS: Record<EquipSlot, string> = {
   leftArm: "L Arm",
   rightArm: "R Arm",
   legs: "Legs",
-  accessory1: "Accessory 1",
-  accessory2: "Accessory 2",
-  accessory3: "Accessory 3",
+  accessory1: "Accessory",
+  accessory2: "Accessory",
+  accessory3: "Accessory",
 };
 
 export function escapeHtml(input: string): string {

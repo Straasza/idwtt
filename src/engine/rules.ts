@@ -22,14 +22,14 @@ export const ENEMY_RANK_LABELS: readonly string[] = [
 ] as const;
 
 export const LUNAR_PHASES: ReadonlyArray<{ symbol: string; name: string }> = [
-  { symbol: "🌑", name: "New Moon" },
-  { symbol: "🌒", name: "Waxing Crescent Moon" },
-  { symbol: "🌓", name: "First Quarter Moon" },
-  { symbol: "🌔", name: "Waxing Gibbous Moon" },
-  { symbol: "🌕", name: "Full Moon" },
-  { symbol: "🌖", name: "Waning Gibbous Moon" },
-  { symbol: "🌗", name: "Last Quarter Moon" },
-  { symbol: "🌘", name: "Waning Crescent Moon" },
+  { symbol: "○", name: "New Moon" },
+  { symbol: "☽", name: "Waxing Crescent Moon" },
+  { symbol: "◑", name: "First Quarter Moon" },
+  { symbol: "◕", name: "Waxing Gibbous Moon" },
+  { symbol: "●", name: "Full Moon" },
+  { symbol: "◔", name: "Waning Gibbous Moon" },
+  { symbol: "◐", name: "Last Quarter Moon" },
+  { symbol: "☾", name: "Waning Crescent Moon" },
 ] as const;
 
 /**

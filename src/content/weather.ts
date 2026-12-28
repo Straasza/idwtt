@@ -8,7 +8,7 @@ export const WEATHER_DEFS: WeatherDef[] = [
   {
     id: "clear",
     name: "Clear",
-    color: "#e6f4ff",
+    color: "#f5ebd7",
     transitions: {
       spring: [
         { to: "sunny", weight: 55, minMinutes: 180, maxMinutes: 360, onlyDay: true },
@@ -35,7 +35,7 @@ export const WEATHER_DEFS: WeatherDef[] = [
   {
     id: "sunny",
     name: "Sunny",
-    color: "#ffe47a",
+    color: "#f5e493",
     transitions: {
       spring: [
         { to: "sunny", weight: 50, minMinutes: 180, maxMinutes: 360, onlyDay: true },
@@ -60,7 +60,7 @@ export const WEATHER_DEFS: WeatherDef[] = [
   {
     id: "cloudy",
     name: "Cloudy",
-    color: "#b7c8dd",
+    color: "#d7c8b0",
     transitions: {
       spring: [
         { to: "rain", weight: 40, minMinutes: 90, maxMinutes: 200 },
@@ -87,8 +87,7 @@ export const WEATHER_DEFS: WeatherDef[] = [
   {
     id: "rain",
     name: "Rain",
-    color: "#7ad0ff",
-    badge: "🌧",
+    color: "#98d9b8",
     isRain: true,
     transitions: {
       spring: [
@@ -115,8 +114,7 @@ export const WEATHER_DEFS: WeatherDef[] = [
   {
     id: "snow",
     name: "Snow",
-    color: "#ffffff",
-    badge: "❄",
+    color: "#f5ebd7",
     isSnow: true,
     transitions: {
       spring: [{ to: "cloudy", weight: 100, minMinutes: 90, maxMinutes: 180 }],

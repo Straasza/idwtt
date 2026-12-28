@@ -7,7 +7,7 @@ export const EFFECT_DEFS: StatusEffectDef[] = [
     description: "Fresh from a quality nap. +10% EXP gain and slower energy drain.",
     kind: "buff",
     badge: "Zz",
-    color: "#69e6ff",
+    color: "#3d757a",
     modifiers: () => [
       { target: "expGain", addPct: 0.1 },
       { target: "energyDrain", mult: 0.8 },
@@ -19,7 +19,7 @@ export const EFFECT_DEFS: StatusEffectDef[] = [
     description: "Honey bun energy! +1 SPD and +15% energy efficiency.",
     kind: "buff",
     badge: "++",
-    color: "#ffd966",
+    color: "#9e632f",
     modifiers: () => [
       { target: "spd", flat: 1 },
       { target: "energyEfficiencyBonus", flat: 0.15 },

@@ -176,7 +176,7 @@ export class StatsSystem {
     player.expToNext = this.rules.playerExpForNextLevel(player.level);
 
     log(
-      `Leveled Up! Level ${player.level} (STR +${Math.round(strGain)}, AGL +${Math.round(aglGain)}, INT +${Math.round(intGain)}, HP +${hpGain})`,
+      `Leveled Up ${player.level} (STR +${Math.round(strGain)} | AGL +${Math.round(aglGain)} | INT +${Math.round(intGain)} | HP +${hpGain})`,
       "system",
     );
     this.events.emit("playerLeveledUp", { level: player.level });

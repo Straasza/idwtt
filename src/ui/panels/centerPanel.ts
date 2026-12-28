@@ -1,11 +1,6 @@
 import type { GameEngine } from "../../engine/engine.ts";
 import { LUNAR_PHASES } from "../../engine/rules.ts";
-import {
-  clearLocalStorageSave,
-  decodeSaveBase64,
-  encodeSaveBase64,
-  saveToLocalStorage,
-} from "../../engine/save.ts";
+import { decodeSaveBase64, encodeSaveBase64, saveToLocalStorage } from "../../engine/save.ts";
 import { formatCalendarTime, formatWeekday } from "../../engine/time.ts";
 import type { WeekdayFormat } from "../../engine/types.ts";
 import { escapeHtml, formatInt } from "../format.ts";
@@ -52,7 +47,7 @@ export class CenterPanel {
 
     const loc = document.createElement("div");
     loc.innerHTML =
-      `<div class="muted">Location</div>` +
+      `<div style="font-size:0.8em;color:#d7c8b0">Location:</div>` +
       `<div class="world-location">${
         scene.isIndoors ? `|${escapeHtml(scene.locationName)}|` : escapeHtml(scene.locationName)
       }</div>`;
@@ -65,15 +60,13 @@ export class CenterPanel {
     const seasonLabel = t.season.charAt(0).toUpperCase() + t.season.slice(1);
     weatherRow.innerHTML =
       `<span class="season-tag season-${t.season}">${seasonLabel}</span>` +
-      `<span style="color:${weather?.color ?? "#fff"}">${escapeHtml(weather?.name ?? t.weatherId)}</span>` +
-      (weather?.badge ? `<span>${weather.badge}</span>` : "") +
-      (!t.isDay ? `<span title="${escapeHtml(moon.name)}">${moon.symbol}</span>` : "");
+      `<span style="color:${weather?.color ?? "#f5ebd7"}">${escapeHtml(weather?.name ?? t.weatherId)}</span>` +
+      (!t.isDay ? `<span title="${escapeHtml(moon.name)}" style="color:#f5e493">${moon.symbol}</span>` : "");
 
     const timeRow = document.createElement("div");
     timeRow.className = "world-time";
     const wd = formatWeekday(t.dayOfWeek, this.engine.settings.weekdayFormat);
     timeRow.textContent = `${wd} ${formatCalendarTime(t)}`;
-    timeRow.title = "Click to cycle weekday format (Short / Long / JP)";
     timeRow.addEventListener("click", () => {
       const order: WeekdayFormat[] = ["short", "long", "jp"];
       const idx = order.indexOf(this.engine.settings.weekdayFormat);
@@ -128,17 +121,18 @@ export class CenterPanel {
     container.appendChild(list);
   }
 
+  /** Ultra-dense 1-line 3-column Proto23-style skill table strips. */
   private renderSkillsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
-    hdr.className = "list-section-header";
-    hdr.textContent = "Skills";
+    hdr.className = "section-bar";
+    hdr.textContent = "s k i l l s";
     container.appendChild(hdr);
 
     const unlocked = this.engine.skillSystem.getUnlockedStates();
     if (unlocked.length === 0) {
       const empty = document.createElement("div");
-      empty.className = "scene-desc muted";
-      empty.textContent = "No skills unlocked yet. Linger, fight, dodge, or snack to discover skills.";
+      empty.className = "empty-note";
+      empty.textContent = "Nothing here yet";
       container.appendChild(empty);
       return;
     }
@@ -149,25 +143,21 @@ export class CenterPanel {
 
       const pct = st.xpToNext > 0 ? Math.max(0, Math.min(100, (st.currentXp / st.xpToNext) * 100)) : 0;
       const row = document.createElement("div");
-      row.className = "card-row";
+      row.className = "skill-row";
       row.innerHTML =
-        `<div class="card-row-top">` +
-        `<strong>${escapeHtml(def.fullName ?? def.name)}</strong>` +
-        `<span>Lv.${st.level} <span class="muted">(${escapeHtml(def.category)})</span></span>` +
-        `</div>` +
-        `<div class="meter"><div class="meter-fill skill" style="width:${pct.toFixed(1)}%"></div>` +
-        `<div class="meter-label">${formatInt(st.currentXp)} / ${formatInt(st.xpToNext)} XP</div></div>` +
-        `<div class="muted" style="margin-top:4px">${escapeHtml(def.effectSummary(st.level))}</div>`;
+        `<div class="skill-col-name">${escapeHtml(def.name)} lvl: ${st.level}</div>` +
+        `<div class="skill-col-xp">exp: ${formatInt(st.currentXp)}/${formatInt(st.xpToNext)}</div>` +
+        `<div class="skill-col-bar"><div class="skill-bar-track">` +
+        `<div class="skill-bar-fill" style="width:${pct.toFixed(1)}%"></div></div></div>`;
 
       this.tooltip.attach(row, () => {
         const nextMs = def.milestones?.find((m) => !st.claimedMilestones.includes(m.level));
-        const footer = nextMs
-          ? `Next perk at Lv.${nextMs.level}: ${nextMs.description}`
-          : "All perks unlocked";
+        const parts = [def.effectSummary(st.level)];
+        if (nextMs) parts.push(`Next perk (lvl ${nextMs.level}): ${nextMs.description}`);
         return {
-          title: def.fullName ?? def.name,
+          title: `${def.fullName ?? def.name} (lvl ${st.level})`,
           body: def.description,
-          footer,
+          footer: parts.join(" | "),
         };
       });
       container.appendChild(row);
@@ -176,15 +166,15 @@ export class CenterPanel {
 
   private renderActionsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
-    hdr.className = "list-section-header";
-    hdr.textContent = "Toggle Actions";
+    hdr.className = "section-bar";
+    hdr.textContent = "a c t i o n   l i s t";
     container.appendChild(hdr);
 
     const unlocked = [...this.engine.unlockedActions];
     if (unlocked.length === 0) {
       const empty = document.createElement("div");
-      empty.className = "scene-desc muted";
-      empty.textContent = "No actions unlocked yet.";
+      empty.className = "empty-note";
+      empty.textContent = "Nothing here yet";
       container.appendChild(empty);
       return;
     }
@@ -196,16 +186,14 @@ export class CenterPanel {
       const canRun = !def.condition || def.condition(this.engine);
 
       const row = document.createElement("div");
-      row.className = "card-row";
-      row.style.cursor = canRun || isActive ? "pointer" : "not-allowed";
+      row.className = `dense-row ${canRun || isActive ? "clickable" : ""} ${isActive ? "is-active" : ""}`;
       row.innerHTML =
-        `<div class="card-row-top">` +
-        `<strong>${escapeHtml(def.name)}</strong>` +
-        (isActive
-          ? `<span class="badge badge-active">ACTIVE</span>`
-          : `<span class="muted">${canRun ? "Click to activate" : "Unavailable"}</span>`) +
-        `</div>` +
-        `<div class="muted">${escapeHtml(def.description)}</div>`;
+        `<span>${escapeHtml(def.name)}</span>` +
+        `<span>${isActive ? "[ON]" : canRun ? "[OFF]" : "[--]"}</span>`;
+      this.tooltip.attach(row, () => ({
+        title: def.name,
+        body: def.description,
+      }));
       row.addEventListener("click", () => this.engine.toggleAction(id));
       container.appendChild(row);
     }
@@ -213,15 +201,15 @@ export class CenterPanel {
 
   private renderQuestsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
-    hdr.className = "list-section-header";
-    hdr.textContent = "Journal & Quests";
+    hdr.className = "section-bar";
+    hdr.textContent = "j o u r n a l";
     container.appendChild(hdr);
 
     const all = [...this.engine.sceneQuestSystem.quests.values()];
     if (all.length === 0) {
       const empty = document.createElement("div");
-      empty.className = "scene-desc muted";
-      empty.textContent = "No quests yet. Talk to Master Kael in the Courtyard.";
+      empty.className = "empty-note";
+      empty.textContent = "Nothing here yet";
       container.appendChild(empty);
       return;
     }
@@ -229,43 +217,43 @@ export class CenterPanel {
     for (const st of all) {
       const def = this.engine.content.quests.get(st.id);
       if (!def) continue;
-      const row = document.createElement("div");
-      row.className = "card-row";
+      const block = document.createElement("div");
+      block.className = "quest-block";
 
       const objHtml = def.objectives
         .map((o) => {
           const cur = st.progress[o.id] ?? 0;
-          return `<div>• ${escapeHtml(o.description)}: ${cur}/${o.target}</div>`;
+          return `<div>- ${escapeHtml(o.description)}: ${cur}/${o.target}</div>`;
         })
         .join("");
 
-      row.innerHTML =
-        `<div class="card-row-top">` +
-        `<strong>${escapeHtml(def.name)}</strong>` +
-        `<span class="badge ${st.status === "completed" ? "badge-done" : "badge-active"}">${st.status.toUpperCase()}</span>` +
+      block.innerHTML =
+        `<div class="quest-head">` +
+        `<span>${escapeHtml(def.name)}</span>` +
+        `<span class="${st.status === "completed" ? "quest-status-done" : "quest-status-active"}">[${st.status}]</span>` +
         `</div>` +
-        `<div class="muted" style="margin-bottom:4px">${escapeHtml(def.description)}</div>` +
+        `<div class="muted">${escapeHtml(def.description)}</div>` +
         objHtml +
-        `<div class="muted" style="margin-top:4px">Reward: ${escapeHtml(def.rewardSummary)}</div>`;
-      container.appendChild(row);
+        `<div class="muted">Reward: ${escapeHtml(def.rewardSummary)}</div>`;
+      container.appendChild(block);
     }
   }
 
   private renderSettingsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
-    hdr.className = "list-section-header";
-    hdr.textContent = "Settings & Saves";
+    hdr.className = "section-bar";
+    hdr.textContent = "s e t t i n g s";
     container.appendChild(hdr);
 
-    // Layout preset selector
+    // Layout preset
     const layoutRow = document.createElement("div");
     layoutRow.className = "setting-row";
-    layoutRow.innerHTML = `<span>Panel Layout Preset</span>`;
+    layoutRow.innerHTML = `<span>Panel layout</span>`;
     const layoutSel = document.createElement("select");
     layoutSel.className = "setting-select";
     layoutSel.innerHTML =
-      `<option value="classic">Classic Proto23 (Stats Top-Left)</option>` +
-      `<option value="stats-right">Stats Top-Right / Inv Bottom-Left</option>`;
+      `<option value="classic">Classic (Stats Top-Left)</option>` +
+      `<option value="stats-right">Stats Top-Right</option>`;
     layoutSel.value = this.engine.settings.layoutPreset;
     layoutSel.addEventListener("change", () => {
       this.engine.settings.layoutPreset = layoutSel.value as "classic" | "stats-right";
@@ -274,16 +262,33 @@ export class CenterPanel {
     layoutRow.appendChild(layoutSel);
     container.appendChild(layoutRow);
 
-    // Tick speed selector
+    // Message log surface toggle (Parchment vs Deep Ink mockup comparison)
+    const logRow = document.createElement("div");
+    logRow.className = "setting-row";
+    logRow.innerHTML = `<span>Message log surface</span>`;
+    const logSel = document.createElement("select");
+    logSel.className = "setting-select";
+    logSel.innerHTML =
+      `<option value="parchment">Parchment chronicle</option>` +
+      `<option value="ink">Deep ink scroll</option>`;
+    logSel.value = this.engine.settings.logTheme;
+    logSel.addEventListener("change", () => {
+      this.engine.settings.logTheme = logSel.value as "parchment" | "ink";
+      this.onSettingsUpdated();
+    });
+    logRow.appendChild(logSel);
+    container.appendChild(logRow);
+
+    // Tick speed
     const speedRow = document.createElement("div");
     speedRow.className = "setting-row";
-    speedRow.innerHTML = `<span>Simulation Speed (ticks/sec)</span>`;
+    speedRow.innerHTML = `<span>Simulation speed</span>`;
     const speedSel = document.createElement("select");
     speedSel.className = "setting-select";
     for (const rate of [1, 2, 4]) {
       const opt = document.createElement("option");
       opt.value = String(rate);
-      opt.textContent = `${rate}× (${rate} tick/s)`;
+      opt.textContent = `${rate}x`;
       speedSel.appendChild(opt);
     }
     speedSel.value = String(this.engine.settings.ticksPerSecond);
@@ -294,61 +299,57 @@ export class CenterPanel {
     speedRow.appendChild(speedSel);
     container.appendChild(speedRow);
 
-    // Save / Export / Import / Reset box
+    // Dev toggle: reveal locked ??????? tabs
+    const devRow = document.createElement("div");
+    devRow.className = "setting-row";
+    devRow.innerHTML = `<span>Reveal locked tabs</span>`;
+    const devChk = document.createElement("input");
+    devChk.type = "checkbox";
+    devChk.checked = this.engine.settings.revealAllTabs;
+    devChk.addEventListener("change", () => {
+      this.engine.settings.revealAllTabs = devChk.checked;
+      this.onSettingsUpdated();
+    });
+    devRow.appendChild(devChk);
+    container.appendChild(devRow);
+
+    // Export / Import
     const saveWrap = document.createElement("div");
-    saveWrap.className = "card-row";
+    saveWrap.className = "save-panel";
 
     const textarea = document.createElement("textarea");
     textarea.className = "save-box";
-    textarea.placeholder = "Click Export to generate save string, or paste a save string here and click Import.";
 
     const btnRow = document.createElement("div");
     btnRow.className = "btn-row";
-    btnRow.style.marginTop = "6px";
 
-    const saveNowBtn = this.makeBtn("Save Now", () => {
-      const ok = saveToLocalStorage(this.engine.exportSave());
-      this.saveStatusMessage = ok ? "Saved to browser storage." : "Failed to save.";
-      this.render();
-    });
-
-    const exportBtn = this.makeBtn("Export Text", () => {
+    const exportBtn = this.makeBtn("Export", () => {
       textarea.value = encodeSaveBase64(this.engine.exportSave());
       textarea.select();
-      this.saveStatusMessage = "Save string generated above.";
+      this.saveStatusMessage = "Exported.";
       statusEl.textContent = this.saveStatusMessage;
     });
 
-    const importBtn = this.makeBtn("Import Text", () => {
+    const importBtn = this.makeBtn("Import", () => {
       try {
         const parsed = decodeSaveBase64(textarea.value);
         this.engine.loadSave(parsed);
         saveToLocalStorage(parsed);
-        this.saveStatusMessage = "Save imported successfully!";
+        this.saveStatusMessage = "Imported.";
         this.onSettingsUpdated();
         this.render();
       } catch {
-        this.saveStatusMessage = "Invalid save string.";
+        this.saveStatusMessage = "Save invalid.";
         statusEl.textContent = this.saveStatusMessage;
       }
     });
 
-    const resetBtn = this.makeBtn("Hard Reset", () => {
-      if (globalThis.confirm("Reset all progress and start a fresh run?")) {
-        clearLocalStorageSave();
-        this.engine.hardReset();
-        this.saveStatusMessage = "Save wiped.";
-        this.render();
-      }
-    });
-    resetBtn.classList.add("danger");
-
     const statusEl = document.createElement("div");
     statusEl.className = "muted";
-    statusEl.style.marginTop = "6px";
+    statusEl.style.marginTop = "4px";
     statusEl.textContent = this.saveStatusMessage;
 
-    btnRow.append(saveNowBtn, exportBtn, importBtn, resetBtn);
+    btnRow.append(exportBtn, importBtn);
     saveWrap.append(textarea, btnRow, statusEl);
     container.appendChild(saveWrap);
   }
@@ -357,25 +358,26 @@ export class CenterPanel {
     const bar = document.createElement("div");
     bar.className = "tab-bar";
 
-    const skillCount = this.engine.skillSystem.getUnlockedStates().length;
-    const activeQuests = [...this.engine.sceneQuestSystem.quests.values()].filter(
-      (q) => q.status === "active",
-    ).length;
+    const reveal = this.engine.settings.revealAllTabs;
+    const hasSkills = reveal || this.engine.skillSystem.getUnlockedStates().length > 0;
+    const hasActions = reveal || this.engine.unlockedActions.size > 0;
+    const hasQuests = reveal || this.engine.sceneQuestSystem.quests.size > 0;
 
-    const tabs: Array<[CenterTab, string]> = [
-      ["scene", "World"],
-      ["skills", `Skills (${skillCount})`],
-      ["actions", "Actions"],
-      ["quests", `Journal${activeQuests ? ` (${activeQuests})` : ""}`],
-      ["settings", "Settings"],
+    const tabs: Array<{ key: CenterTab; label: string; unlocked: boolean }> = [
+      { key: "scene", label: "world", unlocked: true },
+      { key: "skills", label: hasSkills ? "skills" : "???????", unlocked: hasSkills },
+      { key: "actions", label: hasActions ? "actions" : "???????", unlocked: hasActions },
+      { key: "quests", label: hasQuests ? "journal" : "???????", unlocked: hasQuests },
+      { key: "settings", label: "settings", unlocked: true },
     ];
 
-    for (const [key, label] of tabs) {
+    for (const tab of tabs) {
       const btn = document.createElement("button");
-      btn.className = `tab-btn ${this.activeTab === key ? "active" : ""}`;
-      btn.textContent = label;
+      btn.className = `tab-btn ${this.activeTab === tab.key ? "active" : ""} ${!tab.unlocked ? "locked" : ""}`;
+      btn.textContent = tab.label;
       btn.addEventListener("click", () => {
-        this.activeTab = key;
+        if (!tab.unlocked) return;
+        this.activeTab = tab.key;
         this.render();
       });
       bar.appendChild(btn);
@@ -385,7 +387,7 @@ export class CenterPanel {
 
   private makeBtn(label: string, onClick: () => void): HTMLButtonElement {
     const btn = document.createElement("button");
-    btn.className = "action-btn";
+    btn.className = "flat-btn";
     btn.textContent = label;
     btn.addEventListener("click", onClick);
     return btn;

@@ -6,15 +6,16 @@
     <title>I Don't Want to Train!</title>
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
+  <body class="noselect">
     <div id="app" class="app-shell layout-classic">
       <section id="panel-player" class="panel panel-player" aria-label="Player Stats"></section>
       <section id="panel-combat" class="panel panel-combat" aria-label="Combat"></section>
       <section id="panel-inventory" class="panel panel-inventory" aria-label="Inventory"></section>
-      <section id="panel-center" class="panel panel-center" aria-label="World and Controls"></section>
-      <section id="panel-log" class="panel panel-log" aria-label="Message Log"></section>
+      <section id="panel-center" class="panel panel-center" aria-label="World"></section>
+      <section id="panel-log" class="panel panel-log log-theme-parchment" aria-label="Message Log"></section>
     </div>
 
+    <footer id="utility-bar" class="utility-bar" aria-label="Save Controls"></footer>
     <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
     <script type="module" src="dist/bundle.js"></script>
   </body>

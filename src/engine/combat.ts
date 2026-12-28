@@ -276,8 +276,8 @@ export class CombatSystem {
     if (!suppressPerHitLog) {
       ctx.log(
         isCrit
-          ? `CRITICAL! ${player.name} hit ${enemy.name} for ${finalDamage} damage!`
-          : `${player.name} hit ${enemy.name} for ${finalDamage} damage.`,
+          ? `${player.name} crit ${enemy.name} for ${finalDamage}`
+          : `${player.name} hit ${enemy.name} for ${finalDamage}`,
         isCrit ? "crit" : "playerHit",
         true,
       );
@@ -385,8 +385,8 @@ export class CombatSystem {
     if (!suppressPerHitLog) {
       ctx.log(
         isCrit
-          ? `CRIT! ${enemy.name} struck your ${targetSlot} for ${finalDamage} damage!`
-          : `${enemy.name} hit your ${targetSlot} for ${finalDamage} damage.`,
+          ? `${enemy.name} crit your ${targetSlot} for ${finalDamage}`
+          : `${enemy.name} hit your ${targetSlot} for ${finalDamage}`,
         isCrit ? "crit" : "enemyHit",
         true,
       );

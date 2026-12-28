@@ -26,7 +26,8 @@ export const SCENE_DEFS: SceneDef[] = [
           ctx.heal(ctx.player.derived.hpMax);
           ctx.restoreEnergy(ctx.player.derived.energyMax * 0.5);
           ctx.applyEffect("well_rested", 45);
-          ctx.log("You curled under the blanket for a glorious nap.", "info");
+          ctx.unlockAction("daydream");
+          ctx.log("You curled under the quilt for a nap.", "info");
         },
       },
       {
@@ -119,9 +120,12 @@ export const SCENE_DEFS: SceneDef[] = [
       },
       {
         id: "start_drill",
-        label: "Start Morning Drill (3 Encounters)",
+        label: "Start Morning Drill (3)",
         tone: "combat",
-        action: (ctx) => ctx.enterArea("courtyard_drill"),
+        action: (ctx) => {
+          ctx.unlockAction("defensive_slouch");
+          ctx.enterArea("courtyard_drill");
+        },
       },
       {
         id: "start_endless",

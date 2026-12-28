@@ -148,10 +148,10 @@ export class SkillSystem {
 
       if (!state.unlocked && state.level >= unlockThreshold) {
         state.unlocked = true;
-        ctx.log(`New Skill Unlocked: "${displayName}" (Lv.${state.level})`, "skill");
+        ctx.log(`New Skill Unlocked: "${displayName}"`, "skill");
         this.events.emit("skillUnlocked", { skillId: def.id });
       } else if (state.unlocked) {
-        ctx.log(`Skill "${displayName}" leveled up to ${state.level}!`, "skill");
+        ctx.log(`Skill '${displayName}' Leveled Up: ${state.level}`, "skill");
       }
 
       this.events.emit("skillLeveledUp", { skillId: def.id, level: state.level });

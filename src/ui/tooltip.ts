@@ -31,7 +31,7 @@ export class TooltipController {
 
   show(data: TooltipData, clientX: number, clientY: number): void {
     const footerHtml = data.footer
-      ? `<div class="tooltip-sep"></div><div class="muted">${escapeHtml(data.footer)}</div>`
+      ? `<div class="tooltip-sep"></div><div class="tooltip-foot">${escapeHtml(data.footer)}</div>`
       : "";
     this.el.innerHTML =
       `<div class="tooltip-title">${escapeHtml(data.title)}</div>` +

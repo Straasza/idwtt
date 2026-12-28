@@ -21,75 +21,69 @@ export class PlayerPanel {
 
     this.root.innerHTML = "";
 
-    // Name header
+    // Name lacquer plaque
     const header = document.createElement("div");
-    header.className = "bar-header";
+    header.className = "plaque-header";
     const nameInput = document.createElement("input");
     nameInput.className = "name-input";
     nameInput.value = p.name;
-    nameInput.title = "Click to rename character";
     nameInput.addEventListener("change", () => this.engine.setPlayerName(nameInput.value));
     header.appendChild(nameInput);
     this.root.appendChild(header);
 
-    // Level & title picker
+    // Level & title strip
     const titleRow = document.createElement("div");
     titleRow.className = "title-row";
-    titleRow.textContent = `lvl: ${p.level} '${title?.name ?? "None"}'`;
+    titleRow.textContent = `lvl:${p.level} '${title?.name ?? "None"}'`;
     titleRow.addEventListener("click", () => this.openTitleModal());
     this.tooltip.attach(titleRow, () => ({
       title: title?.name ?? "Title",
-      body: title?.description ?? "Click to switch unlocked titles.",
-      footer: "Click to open title selector",
+      body: title?.description ?? "",
+      footer: "Click to switch title",
     }));
     this.root.appendChild(titleRow);
 
-    // HP / EXP / Energy bars
-    const hpBar = this.makeMeter(
-      "hp",
-      hpPct,
-      `HP: ${formatInt(p.hp)} / ${formatInt(d.hpMax)}`,
-    );
+    // Walnut-framed stepped pixel-bevel resource bars
+    const meterStack = document.createElement("div");
+    meterStack.className = "meter-stack";
+
+    const hpBar = this.makeMeter("hp", hpPct, `hp: ${formatInt(p.hp)}/${formatInt(d.hpMax)}`);
     this.tooltip.attach(hpBar, () => ({
       title: "Health",
-      body: "Physical health points. Reach 0 and you retreat back to safety.",
+      body: "Physical health points.",
       footer: `Growth potential: ${Math.round(p.growthPotential.hp * 100)}%`,
     }));
-    this.root.appendChild(hpBar);
 
-    const expBar = this.makeMeter(
-      "exp",
-      expPct,
-      `EXP: ${formatInt(p.exp)} / ${formatInt(p.expToNext)}`,
-    );
+    const expBar = this.makeMeter("exp", expPct, `exp: ${formatInt(p.exp)}/${formatInt(p.expToNext)}`);
     this.tooltip.attach(expBar, () => ({
       title: "Experience",
-      body: "Combat and milestone experience toward your next character level.",
-      footer: `EXP Gain: ${Math.round(d.expGainMult * 100)}% · Effective: ${
+      body: "Progress toward next level.",
+      footer: `EXP gain: ${Math.round(d.expGainMult * 100)}% | Current: ${
         Math.round(d.expGainMult * (0.4 + d.efficiency * 0.6) * 100)
       }%`,
     }));
-    this.root.appendChild(expBar);
 
     const enBar = this.makeMeter(
       "energy",
       enPct,
-      `Energy: ${formatInt(p.energy)} / ${formatInt(d.energyMax)}  eff: ${Math.round(d.efficiency * 100)}%`,
+      `energy: ${formatInt(p.energy)}/${formatInt(d.energyMax)} eff: ${Math.round(d.efficiency * 100)}%`,
     );
     this.tooltip.attach(enBar, () => ({
-      title: "Energy Meter",
-      body: "Governs action & combat efficiency. Eat snacks or rest to keep it high.",
-      footer: `Drain rate: ${d.energyDrainPerTick.toFixed(2)}/tick`,
+      title: "Energy",
+      body: "Governs action and combat efficiency.",
+      footer: `Drain: ${d.energyDrainPerTick.toFixed(2)}/tick`,
     }));
-    this.root.appendChild(enBar);
 
-    // Power Rank
+    meterStack.append(hpBar, expBar, enBar);
+    this.root.appendChild(meterStack);
+
+    // Power rank
     const rankRow = document.createElement("div");
     rankRow.className = "rank-row";
     rankRow.textContent = `rank: ${formatInt(d.powerRank)}`;
     this.tooltip.attach(rankRow, () => ({
       title: "Power Rank",
-      body: "Your rough power position in the world. Lower numbers mean stronger.",
+      body: "Your power position in this realm. Lower is stronger.",
     }));
     this.root.appendChild(rankRow);
 
@@ -97,22 +91,10 @@ export class PlayerPanel {
     const stats = document.createElement("div");
     stats.className = "stat-strip";
     const statDefs: Array<[string, string, string]> = [
-      [
-        `STR:${formatStat(d.str + d.weaponStr)}`,
-        "Physical Strength",
-        `Base ${formatStat(d.str)} + Weapon ${formatStat(d.weaponStr)}`,
-      ],
-      [
-        `AGL:${formatStat(d.agl + d.equipAgl)}`,
-        "Agility",
-        `Base ${formatStat(d.agl)} + Gear ${formatStat(d.equipAgl)} · Hit & Dodge`,
-      ],
-      [
-        `INT:${formatStat(d.int + d.weaponInt)}`,
-        "Intellect",
-        `Base ${formatStat(d.int)} + Gear ${formatStat(d.weaponInt)} · Magic`,
-      ],
-      [`SPD:${formatStat(d.spd)}`, "Speed", "Controls turn order & multihit speed accumulation"],
+      [`STR: ${formatStat(d.str + d.weaponStr)}`, "Strength", `Base ${formatStat(d.str)} + Weapon ${formatStat(d.weaponStr)}`],
+      [`AGL: ${formatStat(d.agl + d.equipAgl)}`, "Agility", `Base ${formatStat(d.agl)} + Gear ${formatStat(d.equipAgl)}`],
+      [`INT: ${formatStat(d.int + d.weaponInt)}`, "Intellect", `Base ${formatStat(d.int)} + Gear ${formatStat(d.weaponInt)}`],
+      [`SPD: ${formatStat(d.spd)}`, "Speed", "Turn order and multihit rate"],
     ];
     for (const [label, tTitle, tBody] of statDefs) {
       const cell = document.createElement("div");
@@ -123,7 +105,7 @@ export class PlayerPanel {
     }
     this.root.appendChild(stats);
 
-    // 10 Equipment slots
+    // 10 equipment slots
     const eqGrid = document.createElement("div");
     eqGrid.className = "equip-grid";
     for (const slot of ALL_EQUIP_SLOTS) {
@@ -133,7 +115,7 @@ export class PlayerPanel {
       cell.className = `equip-slot ${!unlocked ? "locked" : equipped ? "" : "empty"}`;
 
       if (!unlocked) {
-        cell.textContent = "∥ LOCKED ∥";
+        cell.textContent = "∥LOCKED∥";
       } else if (equipped) {
         cell.textContent = equipped.def.name;
         cell.addEventListener("click", () => this.engine.unequipSlot(slot));
@@ -145,7 +127,7 @@ export class PlayerPanel {
           return {
             title: `${equipped.def.name} (${SLOT_LABELS[slot]})`,
             body: equipped.def.description,
-            footer: [dur, "Click to unequip"].filter(Boolean).join(" · "),
+            footer: [dur, "Click to unequip"].filter(Boolean).join(" | "),
           };
         });
       } else {
@@ -155,40 +137,32 @@ export class PlayerPanel {
     }
     this.root.appendChild(eqGrid);
 
-    // Crit / Hit preview footer
+    // Hit / Dodge / Crit strip
     const hits = this.engine.combatSystem.getHitChances(p, this.engine.combat.enemy);
     const subFooter = document.createElement("div");
     subFooter.className = "sub-footer";
-    subFooter.innerHTML =
-      `<span>Crit: ${(d.critChance * 100).toFixed(1)}% · Luck: ${formatStat(d.luck)}</span>` +
-      (this.engine.combat.enemy
-        ? `<span>Hit: ${Math.round(hits.playerHit)}% / E.Hit: ${Math.round(hits.enemyHit)}%</span>`
-        : `<span class="muted">Idle</span>`);
+    subFooter.innerHTML = this.engine.combat.enemy
+      ? `<span>hit: ${Math.round(hits.playerHit)}% / dodge: ${Math.round(100 - hits.enemyHit)}%</span>` +
+        `<span>crit: ${(d.critChance * 100).toFixed(1)}%</span>`
+      : `<span>crit: ${(d.critChance * 100).toFixed(1)}%</span><span>luck: ${formatStat(d.luck)}</span>`;
     this.root.appendChild(subFooter);
 
-    // Active status effects strip
+    // Active status effects strip (blank when empty)
     const effBar = document.createElement("div");
     effBar.className = "effect-bar";
-    if (this.engine.effects.length === 0) {
-      const none = document.createElement("span");
-      none.className = "muted";
-      none.textContent = "No active statuses";
-      effBar.appendChild(none);
-    } else {
-      for (const eff of this.engine.effects) {
-        const def = this.engine.content.effects.get(eff.effectId);
-        if (!def) continue;
-        const badge = document.createElement("span");
-        badge.className = "effect-badge";
-        badge.style.color = def.color;
-        badge.textContent = `${def.badge} ${eff.remainingTicks}t`;
-        this.tooltip.attach(badge, () => ({
-          title: def.name,
-          body: def.description,
-          footer: `Remaining: ${eff.remainingTicks} ticks`,
-        }));
-        effBar.appendChild(badge);
-      }
+    for (const eff of this.engine.effects) {
+      const def = this.engine.content.effects.get(eff.effectId);
+      if (!def) continue;
+      const tag = document.createElement("span");
+      tag.className = "effect-tag";
+      tag.style.color = def.color;
+      tag.textContent = `${def.badge} ${eff.remainingTicks}t`;
+      this.tooltip.attach(tag, () => ({
+        title: def.name,
+        body: def.description,
+        footer: `Remaining: ${eff.remainingTicks} ticks`,
+      }));
+      effBar.appendChild(tag);
     }
     this.root.appendChild(effBar);
   }
@@ -211,10 +185,11 @@ export class PlayerPanel {
 
     const header = document.createElement("div");
     header.className = "modal-header";
-    header.innerHTML = `<span>SELECT YOUR TITLE</span>`;
+    header.innerHTML = `<span>SELECT TITLE</span>`;
     const closeBtn = document.createElement("button");
-    closeBtn.className = "mini-btn";
-    closeBtn.textContent = "✕";
+    closeBtn.className = "inline-link";
+    closeBtn.style.color = "#f5ebd7";
+    closeBtn.textContent = "x";
     closeBtn.addEventListener("click", () => backdrop.remove());
     header.appendChild(closeBtn);
     box.appendChild(header);
@@ -224,10 +199,9 @@ export class PlayerPanel {
       if (!def) continue;
       const row = document.createElement("div");
       row.className = "modal-item";
-      row.innerHTML =
-        `<div><strong>"${escapeHtml(def.name)}"</strong>` +
-        (titleId === this.engine.player.titleId ? ` <span class="badge badge-active">Active</span>` : "") +
-        `</div><div class="muted">${escapeHtml(def.description)}</div>`;
+      const mark = titleId === this.engine.player.titleId ? " *" : "";
+      row.textContent = `"${def.name}"${mark}`;
+      this.tooltip.attach(row, () => ({ title: def.name, body: def.description }));
       row.addEventListener("click", () => {
         this.engine.selectTitle(titleId);
         backdrop.remove();

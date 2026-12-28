@@ -36,6 +36,6 @@ export function createGameContent(): ContentPack {
     startingItems: [
       { itemId: "stale_cracker", amount: 3 },
     ],
-    startingActions: ["daydream", "defensive_slouch"],
+    startingActions: [],
   };
 }

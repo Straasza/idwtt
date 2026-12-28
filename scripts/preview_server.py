@@ -13,7 +13,7 @@ import os
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_EXACT = {"/", "/index.html", "/style.css", "/favicon.ico"}
-ALLOWED_PREFIXES = ("/dist/",)
+ALLOWED_PREFIXES = ("/dist/", "/assets/")
 
 
 class PreviewHandler(SimpleHTTPRequestHandler):

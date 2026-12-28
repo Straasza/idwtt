@@ -86,6 +86,9 @@ export function createDefaultSettings(): GameSettings {
     freezeLog: false,
     muteCombatLog: false,
     layoutPreset: "classic",
+    logTheme: "parchment",
+    autosave: true,
+    revealAllTabs: false,
   };
 }
 
