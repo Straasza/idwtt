@@ -1,0 +1,16 @@
+# Local reference clones (unlicensed third-party code — never commit or publish)
+reference/
+
+# Build output (rebuilt on deploy; keep source clean or remove this line if committing dist/)
+dist/
+
+# OS / Editor / Python bytecode
+__pycache__/
+*.pyc
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Local systemd service units
+*.service

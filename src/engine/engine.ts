@@ -1,0 +1,656 @@
+import { CombatSystem } from "./combat.ts";
+import { EffectSystem } from "./effects.ts";
+import { EventBus } from "./events.ts";
+import { InventorySystem } from "./inventory.ts";
+import type { ContentPack } from "./registry.ts";
+import { Rng } from "./rng.ts";
+import { SceneQuestSystem } from "./scenes.ts";
+import { SkillSystem } from "./skills.ts";
+import { StatsSystem } from "./stats.ts";
+import { formatCalendarTime, TimeSystem } from "./time.ts";
+import {
+  ALL_EQUIP_SLOTS,
+  type ActiveEffect,
+  type CombatState,
+  type EngineContext,
+  type EquipSlot,
+  type GameEvents,
+  type GameSettings,
+  type InventoryItemInstance,
+  type LogEntry,
+  type LogTone,
+  type Modifier,
+  type PlayerCounters,
+  type PlayerState,
+  type QuestState,
+  type SaveDataV1,
+  type SkillState,
+  type TimeState,
+} from "./types.ts";
+
+function emptyEquipment(): Record<EquipSlot, string | null> {
+  return {
+    weapon: null,
+    shield: null,
+    head: null,
+    body: null,
+    leftArm: null,
+    rightArm: null,
+    legs: null,
+    accessory1: null,
+    accessory2: null,
+    accessory3: null,
+  };
+}
+
+function defaultUnlockedSlots(): Record<EquipSlot, boolean> {
+  return {
+    weapon: true,
+    shield: true,
+    head: true,
+    body: true,
+    leftArm: true,
+    rightArm: true,
+    legs: true,
+    accessory1: true,
+    accessory2: false,
+    accessory3: false,
+  };
+}
+
+function emptyCounters(): PlayerCounters {
+  return {
+    ticks: 0,
+    kills: 0,
+    deaths: 0,
+    damageDealt: 0,
+    damageTaken: 0,
+    hits: 0,
+    misses: 0,
+    dodges: 0,
+    crits: 0,
+    itemsUsed: 0,
+    questsCompleted: 0,
+    totalExpEarned: 0,
+    totalSkillLevels: 0,
+    killsByEnemy: {},
+  };
+}
+
+export function createDefaultSettings(): GameSettings {
+  return {
+    ticksPerSecond: 1,
+    timescaleMinutesPerTick: 1,
+    weekdayFormat: "short",
+    logLimit: 60,
+    freezeLog: false,
+    muteCombatLog: false,
+    layoutPreset: "classic",
+  };
+}
+
+/**
+ * Top-level headless game engine facade.
+ *
+ * UI and tests interact ONLY through this class and `events`.
+ * Calling `tick()` advances one simulation step deterministically.
+ */
+export class GameEngine implements EngineContext {
+  readonly events = new EventBus<GameEvents>();
+  readonly rng: Rng;
+  readonly timeSystem: TimeSystem;
+  readonly statsSystem: StatsSystem;
+  readonly skillSystem: SkillSystem;
+  readonly effectSystem: EffectSystem;
+  readonly inventorySystem: InventorySystem;
+  readonly combatSystem: CombatSystem;
+  readonly sceneQuestSystem: SceneQuestSystem;
+
+  readonly player: PlayerState;
+  readonly settings: GameSettings = createDefaultSettings();
+  readonly logs: LogEntry[] = [];
+  readonly unlockedActions = new Set<string>();
+  activeActionId: string | null = null;
+
+  private logSeq = 1;
+
+  constructor(
+    readonly content: ContentPack,
+    options: { seed?: number } = {},
+  ) {
+    this.rng = new Rng(options.seed);
+    const rules = content.rules;
+
+    this.timeSystem = new TimeSystem(
+      content.weather,
+      this.events,
+      this.rng,
+      rules.startMinutes,
+      rules.startWeatherId,
+    );
+    this.statsSystem = new StatsSystem(rules, this.events, this.rng);
+    this.skillSystem = new SkillSystem(content.skills, rules, this.events);
+    this.effectSystem = new EffectSystem(content.effects);
+    this.inventorySystem = new InventorySystem(content.items, this.events);
+    this.combatSystem = new CombatSystem(
+      content.areas,
+      content.enemies,
+      this.inventorySystem,
+      rules,
+      this.events,
+      this.rng,
+    );
+    this.sceneQuestSystem = new SceneQuestSystem(
+      content.scenes,
+      content.quests,
+      this.events,
+      rules.startSceneId,
+    );
+
+    this.player = this.createFreshPlayer();
+    this.bindAllHooks();
+    this.grantStartingBundle();
+    this.recalcStats();
+  }
+
+  private createFreshPlayer(): PlayerState {
+    const r = this.content.rules;
+    const base = { ...r.startingStats };
+    return {
+      name: "You",
+      titleId: r.startTitleId,
+      unlockedTitleIds: [r.startTitleId],
+      level: 1,
+      exp: 0,
+      expToNext: r.playerExpForNextLevel(1),
+      hp: base.hpMax,
+      energy: base.energyMax,
+      alive: true,
+      wealth: 0,
+      karma: 0,
+      baseLuck: 1,
+      baseCritChance: 0.008,
+      base,
+      growthPotential: { ...r.startingGrowthPotential },
+      derived: {
+        ...base,
+        weaponStr: 0,
+        weaponInt: 0,
+        equipAgl: 0,
+        critChance: 0.008,
+        critPower: 1,
+        dodgeChance: 0,
+        energyDrainPerTick: r.baseEnergyDrainPerTick,
+        efficiency: 1,
+        expGainMult: 1,
+        luck: 1,
+        powerRank: 1,
+        damageDealtMult: 1,
+        damageTakenMult: 1,
+        hitBonus: 0,
+        unarmedPower: 0,
+      },
+      equipment: emptyEquipment(),
+      unlockedSlots: defaultUnlockedSlots(),
+      flags: {},
+      statsCounters: emptyCounters(),
+    };
+  }
+
+  private bindAllHooks(): void {
+    this.skillSystem.bindHooks(this);
+    this.sceneQuestSystem.bindQuestHooks(this);
+  }
+
+  private grantStartingBundle(): void {
+    for (const entry of this.content.startingItems ?? []) {
+      this.inventorySystem.add(entry.itemId, entry.amount, this);
+    }
+    for (const actionId of this.content.startingActions ?? []) {
+      if (this.content.actions.has(actionId)) {
+        this.unlockedActions.add(actionId);
+      }
+    }
+  }
+
+  get time(): TimeState {
+    return this.timeSystem.state;
+  }
+
+  get combat(): CombatState {
+    return this.combatSystem.state;
+  }
+
+  get currentSceneId(): string {
+    return this.sceneQuestSystem.currentSceneId;
+  }
+
+  get inventory(): readonly InventoryItemInstance[] {
+    return this.inventorySystem.items;
+  }
+
+  get effects(): readonly ActiveEffect[] {
+    return this.effectSystem.active;
+  }
+
+  /** Advance simulation by one game tick. */
+  tick(): void {
+    this.player.statsCounters.ticks += 1;
+    this.timeSystem.advance(this.settings.timescaleMinutesPerTick);
+
+    const scene = this.sceneQuestSystem.getCurrentScene();
+    scene.onStayTick?.(this);
+
+    // Active toggle action tick (deactivate if condition no longer holds).
+    if (this.activeActionId) {
+      const action = this.content.actions.get(this.activeActionId);
+      if (!action || (action.condition && !action.condition(this))) {
+        this.activeActionId = null;
+        this.recalcStats();
+      } else {
+        action.onTick?.(this);
+      }
+    }
+
+    // Status effect ticks.
+    this.effectSystem.tick(this);
+
+    // Combat round OR idle tick.
+    if (this.combatSystem.state.active) {
+      this.combatSystem.stepRound(this.player, this);
+    } else {
+      this.events.emit("idleTick", { sceneId: scene.id });
+    }
+
+    // Energy drain (Proto23-style continuous sat/energy decay + empty-energy hook).
+    if (this.player.energy > 0) {
+      this.player.energy = Math.max(0, this.player.energy - this.player.derived.energyDrainPerTick);
+    } else {
+      this.events.emit("energyEmptyTick", { sceneId: scene.id });
+    }
+
+    // Keep efficiency & derived stats synchronized with current energy.
+    this.recalcStats();
+
+    this.events.emit("tick", {
+      totalMinutes: this.time.totalMinutes,
+      inCombat: this.combat.active,
+      sceneId: scene.id,
+    });
+    this.events.emit("stateChanged", { reason: "tick" });
+  }
+
+  log(text: string, tone: LogTone = "info", isCombat = false): void {
+    if (this.settings.freezeLog) return;
+    if (isCombat && this.settings.muteCombatLog) return;
+
+    const entry: LogEntry = {
+      id: this.logSeq++,
+      timestamp: formatCalendarTime(this.time),
+      text,
+      tone,
+      isCombat,
+    };
+    this.logs.push(entry);
+    while (this.logs.length > this.settings.logLimit) {
+      this.logs.shift();
+    }
+    this.events.emit("log", entry);
+  }
+
+  clearLogs(): void {
+    this.logs.length = 0;
+    this.events.emit("stateChanged", { reason: "clearLogs" });
+  }
+
+  recalcStats(): void {
+    const mods: Modifier[] = [];
+
+    // 1. Equipped title modifiers
+    const title = this.content.titles.get(this.player.titleId);
+    if (title?.modifiers) {
+      for (const m of title.modifiers) mods.push({ ...m, source: `title:${title.id}` });
+    }
+
+    // 2. Skill level & milestone modifiers
+    mods.push(...this.skillSystem.collectModifiers(this));
+
+    // 3. Equipment modifiers
+    mods.push(...this.inventorySystem.collectEquippedModifiers(this.player));
+
+    // 4. Status effect modifiers
+    mods.push(...this.effectSystem.collectModifiers());
+
+    // 5. Active toggle action modifiers
+    if (this.activeActionId) {
+      const action = this.content.actions.get(this.activeActionId);
+      if (action?.modifiers) {
+        for (const m of action.modifiers) mods.push({ ...m, source: `action:${action.id}` });
+      }
+    }
+
+    this.statsSystem.recalculate({
+      player: this.player,
+      modifiers: mods,
+      getEquippedItem: (slot) => this.inventorySystem.getEquipped(this.player, slot),
+    });
+  }
+
+  getSkill(skillId: string): SkillState | undefined {
+    return this.skillSystem.getState(skillId);
+  }
+
+  getSkillLevel(skillId: string): number {
+    return this.skillSystem.getLevel(skillId);
+  }
+
+  giveSkillXp(skillId: string, amount: number, applyMultiplier = true): void {
+    const globalSkillMult = this.statsSystem.pipeline.apply("skillExpGain", 1);
+    this.skillSystem.grantXp(skillId, amount, applyMultiplier, this, globalSkillMult);
+  }
+
+  giveExp(amount: number, raw = false): void {
+    this.statsSystem.grantExp(
+      this.player,
+      amount,
+      raw,
+      () => this.recalcStats(),
+      (text, tone) => this.log(text, tone),
+    );
+    this.events.emit("stateChanged", { reason: "exp" });
+  }
+
+  giveWealth(amount: number): void {
+    if (amount <= 0) return;
+    this.player.wealth += Math.round(amount);
+    this.events.emit("stateChanged", { reason: "wealth" });
+  }
+
+  spendWealth(amount: number): boolean {
+    if (amount < 0 || this.player.wealth < amount) return false;
+    this.player.wealth -= Math.round(amount);
+    this.events.emit("stateChanged", { reason: "wealth" });
+    return true;
+  }
+
+  giveItem(itemId: string, amount = 1): InventoryItemInstance | null {
+    const res = this.inventorySystem.add(itemId, amount, this);
+    if (res) this.events.emit("stateChanged", { reason: "inventory" });
+    return res;
+  }
+
+  removeItem(uidOrItemId: string, amount = 1): boolean {
+    const ok = this.inventorySystem.remove(uidOrItemId, amount, this.player, this);
+    if (ok) this.events.emit("stateChanged", { reason: "inventory" });
+    return ok;
+  }
+
+  hasItem(itemId: string, amount = 1): boolean {
+    return this.inventorySystem.countItem(itemId) >= amount;
+  }
+
+  useItem(uid: string): boolean {
+    const ok = this.inventorySystem.use(uid, this.player, this);
+    if (ok) this.events.emit("stateChanged", { reason: "itemUsed" });
+    return ok;
+  }
+
+  equipItem(uid: string, preferredSlot?: EquipSlot): boolean {
+    const ok = this.inventorySystem.equip(uid, this.player, this, preferredSlot);
+    if (ok) this.events.emit("stateChanged", { reason: "equip" });
+    return ok;
+  }
+
+  unequipSlot(slot: EquipSlot): boolean {
+    const ok = this.inventorySystem.unequip(slot, this.player, this);
+    if (ok) this.events.emit("stateChanged", { reason: "unequip" });
+    return ok;
+  }
+
+  applyEffect(effectId: string, durationTicks: number, magnitude = 1): void {
+    this.effectSystem.apply(effectId, durationTicks, magnitude, this);
+    this.events.emit("stateChanged", { reason: "effect" });
+  }
+
+  removeEffect(effectId: string): void {
+    this.effectSystem.remove(effectId, this);
+    this.events.emit("stateChanged", { reason: "effect" });
+  }
+
+  hasEffect(effectId: string): boolean {
+    return this.effectSystem.has(effectId);
+  }
+
+  heal(amount: number): number {
+    if (amount <= 0) return 0;
+    const before = this.player.hp;
+    this.player.hp = Math.min(this.player.derived.hpMax, this.player.hp + amount);
+    this.events.emit("stateChanged", { reason: "heal" });
+    return this.player.hp - before;
+  }
+
+  restoreEnergy(amount: number): number {
+    if (amount <= 0) return 0;
+    const before = this.player.energy;
+    this.player.energy = Math.min(this.player.derived.energyMax, this.player.energy + amount);
+    this.recalcStats();
+    this.events.emit("stateChanged", { reason: "energy" });
+    return this.player.energy - before;
+  }
+
+  grantTitle(titleId: string): boolean {
+    const def = this.content.titles.get(titleId);
+    if (!def) return false;
+    if (this.player.unlockedTitleIds.includes(titleId)) return false;
+    this.player.unlockedTitleIds.push(titleId);
+    this.player.titleId = titleId;
+    this.recalcStats();
+    this.log(`New Title Earned: "${def.name}"`, "perk");
+    this.events.emit("stateChanged", { reason: "title" });
+    return true;
+  }
+
+  selectTitle(titleId: string): boolean {
+    if (!this.player.unlockedTitleIds.includes(titleId)) return false;
+    this.player.titleId = titleId;
+    this.recalcStats();
+    this.events.emit("stateChanged", { reason: "title" });
+    return true;
+  }
+
+  setPlayerName(name: string): void {
+    const cleaned = name.trim().slice(0, 24);
+    if (cleaned.length > 0) {
+      this.player.name = cleaned;
+      this.events.emit("stateChanged", { reason: "name" });
+    }
+  }
+
+  unlockAction(actionId: string): boolean {
+    if (!this.content.actions.has(actionId)) return false;
+    if (this.unlockedActions.has(actionId)) return false;
+    this.unlockedActions.add(actionId);
+    const def = this.content.actions.require(actionId);
+    this.log(`Action Unlocked: ${def.name}`, "skill");
+    this.events.emit("stateChanged", { reason: "action" });
+    return true;
+  }
+
+  toggleAction(actionId: string): boolean {
+    if (!this.unlockedActions.has(actionId)) return false;
+    if (this.activeActionId === actionId) {
+      this.activeActionId = null;
+      this.recalcStats();
+      this.events.emit("stateChanged", { reason: "action" });
+      return true;
+    }
+    const def = this.content.actions.get(actionId);
+    if (!def) return false;
+    if (def.condition && !def.condition(this)) return false;
+    this.activeActionId = actionId;
+    this.recalcStats();
+    this.events.emit("stateChanged", { reason: "action" });
+    return true;
+  }
+
+  moveToScene(sceneId: string): boolean {
+    if (this.combat.active) {
+      this.combatSystem.reset();
+    }
+    const ok = this.sceneQuestSystem.moveTo(sceneId, this);
+    if (ok) this.events.emit("stateChanged", { reason: "scene" });
+    return ok;
+  }
+
+  enterArea(areaId: string): boolean {
+    const ok = this.combatSystem.enterArea(areaId, this);
+    if (ok) this.events.emit("stateChanged", { reason: "combat" });
+    return ok;
+  }
+
+  retreatFromCombat(): void {
+    this.combatSystem.retreat(this);
+    this.events.emit("stateChanged", { reason: "combat" });
+  }
+
+  startQuest(questId: string): boolean {
+    const ok = this.sceneQuestSystem.startQuest(questId, this);
+    if (ok) this.events.emit("stateChanged", { reason: "quest" });
+    return ok;
+  }
+
+  getQuestState(questId: string): QuestState | undefined {
+    return this.sceneQuestSystem.getQuestState(questId);
+  }
+
+  setFlag(key: string, value: boolean | number | string): void {
+    this.player.flags[key] = value;
+    this.events.emit("stateChanged", { reason: "flag" });
+  }
+
+  getFlag<T extends boolean | number | string>(key: string, fallback: T): T {
+    const val = this.player.flags[key];
+    return (val !== undefined ? val : fallback) as T;
+  }
+
+  exportSave(): SaveDataV1 {
+    return {
+      schemaVersion: 1,
+      savedAt: new Date().toISOString(),
+      player: {
+        name: this.player.name,
+        titleId: this.player.titleId,
+        unlockedTitleIds: [...this.player.unlockedTitleIds],
+        level: this.player.level,
+        exp: this.player.exp,
+        hp: this.player.hp,
+        energy: this.player.energy,
+        wealth: this.player.wealth,
+        karma: this.player.karma,
+        base: { ...this.player.base },
+        growthPotential: { ...this.player.growthPotential },
+        equipment: { ...this.player.equipment },
+        unlockedSlots: { ...this.player.unlockedSlots },
+        flags: { ...this.player.flags },
+        statsCounters: {
+          ...this.player.statsCounters,
+          killsByEnemy: { ...this.player.statsCounters.killsByEnemy },
+        },
+      },
+      time: {
+        totalMinutes: this.time.totalMinutes,
+        weatherId: this.time.weatherId,
+        weatherRemainingMinutes: this.time.weatherRemainingMinutes,
+      },
+      skills: this.skillSystem.exportSave(),
+      inventory: this.inventorySystem.items.map((i) => ({ ...i })),
+      effects: this.effectSystem.active.map((e) => ({ ...e })),
+      quests: this.sceneQuestSystem.exportQuests(),
+      currentSceneId: this.currentSceneId,
+      unlockedActions: [...this.unlockedActions],
+      activeActionId: this.activeActionId,
+      settings: { ...this.settings },
+    };
+  }
+
+  loadSave(data: SaveDataV1): void {
+    this.combatSystem.reset();
+
+    Object.assign(this.player, {
+      name: data.player.name || "You",
+      titleId: this.content.titles.has(data.player.titleId)
+        ? data.player.titleId
+        : this.content.rules.startTitleId,
+      unlockedTitleIds: data.player.unlockedTitleIds.filter((id) => this.content.titles.has(id)),
+      level: Math.max(1, data.player.level),
+      exp: Math.max(0, data.player.exp),
+      hp: Math.max(1, data.player.hp),
+      energy: Math.max(0, data.player.energy),
+      wealth: Math.max(0, data.player.wealth),
+      karma: data.player.karma ?? 0,
+      alive: true,
+      base: { ...data.player.base },
+      growthPotential: { ...data.player.growthPotential },
+      equipment: emptyEquipment(),
+      unlockedSlots: { ...defaultUnlockedSlots(), ...data.player.unlockedSlots },
+      flags: { ...data.player.flags },
+      statsCounters: {
+        ...emptyCounters(),
+        ...data.player.statsCounters,
+        killsByEnemy: { ...(data.player.statsCounters?.killsByEnemy ?? {}) },
+      },
+    });
+
+    if (this.player.unlockedTitleIds.length === 0) {
+      this.player.unlockedTitleIds.push(this.content.rules.startTitleId);
+    }
+
+    this.inventorySystem.load(data.inventory);
+    // Re-link equipment only for items that still exist in inventory.
+    for (const slot of ALL_EQUIP_SLOTS) {
+      const uid = data.player.equipment[slot];
+      this.player.equipment[slot] = uid && this.inventorySystem.getByUid(uid) ? uid : null;
+    }
+
+    this.timeSystem.load(
+      data.time.totalMinutes,
+      data.time.weatherId,
+      data.time.weatherRemainingMinutes,
+    );
+    this.skillSystem.loadSaved(data.skills);
+    this.effectSystem.load(data.effects);
+    this.sceneQuestSystem.load(data.currentSceneId, data.quests);
+
+    this.unlockedActions.clear();
+    for (const id of data.unlockedActions ?? []) {
+      if (this.content.actions.has(id)) this.unlockedActions.add(id);
+    }
+    this.activeActionId =
+      data.activeActionId && this.unlockedActions.has(data.activeActionId)
+        ? data.activeActionId
+        : null;
+
+    Object.assign(this.settings, createDefaultSettings(), data.settings);
+    this.recalcStats();
+    this.events.emit("stateChanged", { reason: "load" });
+  }
+
+  hardReset(): void {
+    this.combatSystem.reset();
+    this.skillSystem.reset();
+    this.effectSystem.reset();
+    this.inventorySystem.reset();
+    this.sceneQuestSystem.reset(this.content.rules.startSceneId);
+    this.unlockedActions.clear();
+    this.activeActionId = null;
+    this.logs.length = 0;
+
+    const fresh = this.createFreshPlayer();
+    Object.assign(this.player, fresh);
+    this.timeSystem.load(this.content.rules.startMinutes, this.content.rules.startWeatherId, 600);
+    this.grantStartingBundle();
+    this.recalcStats();
+    this.log("Started a fresh run.", "system");
+    this.events.emit("stateChanged", { reason: "reset" });
+  }
+}

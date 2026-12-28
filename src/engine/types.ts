@@ -1,0 +1,613 @@
+/**
+ * Core domain types for the headless incremental RPG engine.
+ *
+ * Design rule: Nothing in `src/engine/` hardcodes content IDs (skills, items,
+ * scenes, quests, etc.). Content plugs into the engine through declarative
+ * definitions, event hooks, and the modifier pipeline.
+ */
+
+export type DamageClass = "slash" | "pierce" | "blunt";
+export type ElementType = "none" | "air" | "earth" | "fire" | "water" | "light" | "dark";
+export type AttackStat = "physical" | "magic";
+
+export type EquipSlot =
+  | "weapon"
+  | "shield"
+  | "head"
+  | "body"
+  | "leftArm"
+  | "rightArm"
+  | "legs"
+  | "accessory1"
+  | "accessory2"
+  | "accessory3";
+
+export const ARMOR_TARGET_SLOTS: readonly EquipSlot[] = [
+  "head",
+  "body",
+  "leftArm",
+  "rightArm",
+  "legs",
+] as const;
+
+export const ALL_EQUIP_SLOTS: readonly EquipSlot[] = [
+  "weapon",
+  "shield",
+  "head",
+  "body",
+  "leftArm",
+  "rightArm",
+  "legs",
+  "accessory1",
+  "accessory2",
+  "accessory3",
+] as const;
+
+export type ItemCategory = "weapon" | "armor" | "shield" | "accessory" | "consumable" | "material" | "key";
+export type WeaponType = "unarmed" | "sword" | "axe" | "knife" | "polearm" | "hammer" | "staff" | "bow";
+
+export type Season = "spring" | "summer" | "autumn" | "winter";
+export type WeekdayFormat = "long" | "short" | "jp";
+
+export type LogTone =
+  | "info"
+  | "combat"
+  | "playerHit"
+  | "enemyHit"
+  | "miss"
+  | "crit"
+  | "exp"
+  | "skill"
+  | "perk"
+  | "loot"
+  | "quest"
+  | "warning"
+  | "system";
+
+export interface LogEntry {
+  id: number;
+  timestamp: string;
+  text: string;
+  tone: LogTone;
+  isCombat: boolean;
+}
+
+/** Numeric modifiers that skills, titles, gear, actions, and effects can contribute. */
+export type ModifierTarget =
+  | "str"
+  | "agl"
+  | "int"
+  | "spd"
+  | "hpMax"
+  | "energyMax"
+  | "energyDrain"
+  | "energyEfficiencyBonus"
+  | "energyFloorBonus"
+  | "expGain"
+  | "skillExpGain"
+  | "critChance"
+  | "critPower"
+  | "damageDealt"
+  | "damageTaken"
+  | "hitChance"
+  | "dodgeChance"
+  | "luck"
+  | "unarmedPower"
+  | "shopDiscount";
+
+export interface Modifier {
+  target: ModifierTarget;
+  /** Applied before percentages. */
+  flat?: number;
+  /** Additive percentage (e.g., 0.05 = +5%). */
+  addPct?: number;
+  /** Multiplicative scalar (e.g., 1.2 = ×1.2). */
+  mult?: number;
+  /** Optional debug/UI source label. */
+  source?: string;
+}
+
+export interface AffinityMap {
+  elements?: Partial<Record<ElementType, number>>;
+  classes?: Partial<Record<DamageClass, number>>;
+}
+
+export interface BaseStats {
+  str: number;
+  agl: number;
+  int: number;
+  spd: number;
+  hpMax: number;
+  energyMax: number;
+}
+
+export interface DerivedStats extends BaseStats {
+  weaponStr: number;
+  weaponInt: number;
+  equipAgl: number;
+  critChance: number;
+  critPower: number;
+  dodgeChance: number;
+  energyDrainPerTick: number;
+  efficiency: number;
+  expGainMult: number;
+  luck: number;
+  powerRank: number;
+  damageDealtMult: number;
+  damageTakenMult: number;
+  hitBonus: number;
+  unarmedPower: number;
+}
+
+export interface StatGrowthPotential {
+  hp: number;
+  str: number;
+  agl: number;
+  int: number;
+}
+
+export interface PlayerState {
+  name: string;
+  titleId: string;
+  unlockedTitleIds: string[];
+  level: number;
+  exp: number;
+  expToNext: number;
+  hp: number;
+  energy: number;
+  alive: boolean;
+  wealth: number;
+  karma: number;
+  baseLuck: number;
+  baseCritChance: number;
+  base: BaseStats;
+  growthPotential: StatGrowthPotential;
+  derived: DerivedStats;
+  equipment: Record<EquipSlot, string | null>;
+  unlockedSlots: Record<EquipSlot, boolean>;
+  flags: Record<string, boolean | number | string>;
+  statsCounters: PlayerCounters;
+}
+
+export interface PlayerCounters {
+  ticks: number;
+  kills: number;
+  deaths: number;
+  damageDealt: number;
+  damageTaken: number;
+  hits: number;
+  misses: number;
+  dodges: number;
+  crits: number;
+  itemsUsed: number;
+  questsCompleted: number;
+  totalExpEarned: number;
+  totalSkillLevels: number;
+  killsByEnemy: Record<string, number>;
+}
+
+export interface InventoryItemInstance {
+  uid: string;
+  itemId: string;
+  amount: number;
+  durability?: number;
+  maxDurability?: number;
+}
+
+export interface ItemDef {
+  id: string;
+  name: string;
+  description: string;
+  category: ItemCategory;
+  stackable: boolean;
+  value: number;
+  rarity?: "common" | "uncommon" | "rare" | "epic";
+  /** For equipment items */
+  equipSlot?: EquipSlot;
+  weaponType?: WeaponType;
+  attackStat?: AttackStat;
+  damageClass?: DamageClass;
+  element?: ElementType;
+  maxDurability?: number;
+  stats?: Partial<{
+    str: number;
+    int: number;
+    agl: number;
+    spd: number;
+    defense: number;
+    critChance: number;
+  }>;
+  affinities?: AffinityMap;
+  modifiers?: Modifier[];
+  /** For consumable items */
+  restoreHp?: number;
+  restoreEnergy?: number;
+  applyEffect?: { effectId: string; duration: number; magnitude?: number };
+  onUse?: (ctx: EngineContext, item: InventoryItemInstance) => boolean | void;
+}
+
+export interface StatusEffectDef {
+  id: string;
+  name: string;
+  description: string;
+  kind: "buff" | "debuff" | "neutral";
+  badge: string;
+  color: string;
+  modifiers?: (active: ActiveEffect) => Modifier[];
+  onTick?: (ctx: EngineContext, active: ActiveEffect) => void;
+  onExpire?: (ctx: EngineContext, active: ActiveEffect) => void;
+}
+
+export interface ActiveEffect {
+  effectId: string;
+  remainingTicks: number;
+  magnitude: number;
+}
+
+export interface SkillMilestone {
+  level: number;
+  description: string;
+  modifiers?: Modifier[];
+  grantTitleId?: string;
+  onUnlock?: (ctx: EngineContext) => void;
+}
+
+export interface SkillHookRegistration {
+  event: keyof GameEvents;
+  /** Return XP to award when this event fires (0 or falsy = no XP). */
+  xp: (payload: GameEvents[keyof GameEvents], ctx: EngineContext, state: SkillState) => number;
+}
+
+export interface SkillDef {
+  id: string;
+  name: string;
+  fullName?: string;
+  category: string;
+  description: string;
+  effectSummary: (level: number) => string;
+  /** Optional custom XP curve; defaults to Proto23's curve in EngineRules. */
+  xpForNextLevel?: (level: number) => number;
+  /** XP needed before the skill appears in the skill list. Default: level >= 1. */
+  unlockAtLevel?: number;
+  /** Modifiers contributed continuously based on current skill level. */
+  getModifiers?: (level: number, ctx: EngineContext) => Modifier[];
+  /** Declarative milestones unlocked at specific levels. */
+  milestones?: SkillMilestone[];
+  /** Declarative event hooks that grant XP to this skill. */
+  hooks?: SkillHookRegistration[];
+}
+
+export interface SkillState {
+  id: string;
+  totalXp: number;
+  level: number;
+  currentXp: number;
+  xpToNext: number;
+  xpMultiplier: number;
+  unlocked: boolean;
+  claimedMilestones: number[];
+}
+
+export interface TitleDef {
+  id: string;
+  name: string;
+  description: string;
+  modifiers?: Modifier[];
+}
+
+export interface EnemyDropDef {
+  itemId: string;
+  chance: number;
+  min?: number;
+  max?: number;
+  condition?: (ctx: EngineContext) => boolean;
+}
+
+export interface EnemyDef {
+  id: string;
+  name: string;
+  description: string;
+  rank: number;
+  level: number;
+  expReward: number;
+  wealthMin?: number;
+  wealthMax?: number;
+  stats: {
+    hpMax: number;
+    str: number;
+    agl: number;
+    int: number;
+    spd: number;
+    eva?: number;
+    critChance?: number;
+  };
+  attackStat?: AttackStat;
+  damageClass?: DamageClass;
+  element?: ElementType;
+  affinities?: AffinityMap;
+  drops: EnemyDropDef[];
+}
+
+export interface EnemyInstance {
+  defId: string;
+  name: string;
+  description: string;
+  rank: number;
+  level: number;
+  expReward: number;
+  hp: number;
+  hpMax: number;
+  str: number;
+  agl: number;
+  int: number;
+  spd: number;
+  eva: number;
+  critChance: number;
+  attackStat: AttackStat;
+  damageClass: DamageClass;
+  element: ElementType;
+  affinities: AffinityMap;
+  alive: boolean;
+  effects: ActiveEffect[];
+}
+
+export interface AreaDef {
+  id: string;
+  name: string;
+  description: string;
+  /** Number of encounters before area is cleared; -1 = infinite. */
+  size: number;
+  enemies: Array<{ enemyId: string; weight: number }>;
+  areaDrops?: EnemyDropDef[];
+  /** Scene to return to if the player retreats or clears the area. */
+  returnSceneId: string;
+  isDark?: boolean;
+  isIndoors?: boolean;
+  onClear?: (ctx: EngineContext) => void;
+}
+
+export interface CombatState {
+  active: boolean;
+  pausedAfterCurrent: boolean;
+  areaId: string | null;
+  remainingEncounters: number;
+  enemy: EnemyInstance | null;
+  speedAccumulator: number;
+  pendingEnemyCounter: boolean;
+}
+
+export interface SceneChoice {
+  id: string;
+  label: string | ((ctx: EngineContext) => string);
+  description?: string;
+  tone?: "default" | "combat" | "rest" | "dialogue" | "quest" | "danger";
+  visible?: (ctx: EngineContext) => boolean;
+  enabled?: (ctx: EngineContext) => boolean;
+  disabledReason?: string | ((ctx: EngineContext) => string);
+  action: (ctx: EngineContext) => void;
+}
+
+export interface SceneDef {
+  id: string;
+  locationName: string;
+  isIndoors: boolean;
+  isDark?: boolean;
+  description: string | ((ctx: EngineContext) => string);
+  choices: SceneChoice[];
+  onEnter?: (ctx: EngineContext) => void;
+  onStayTick?: (ctx: EngineContext) => void;
+}
+
+export interface QuestObjectiveDef {
+  id: string;
+  description: string;
+  target: number;
+  /** Event that increments progress (return increment amount, 0 = ignore). */
+  event: keyof GameEvents;
+  progress: (payload: GameEvents[keyof GameEvents], ctx: EngineContext) => number;
+}
+
+export interface QuestDef {
+  id: string;
+  name: string;
+  description: string;
+  giver?: string;
+  objectives: QuestObjectiveDef[];
+  rewardSummary: string;
+  onComplete?: (ctx: EngineContext) => void;
+}
+
+export interface QuestState {
+  id: string;
+  status: "active" | "completed";
+  progress: Record<string, number>;
+}
+
+export interface ToggleActionDef {
+  id: string;
+  name: string;
+  description: string;
+  condition?: (ctx: EngineContext) => boolean;
+  modifiers?: Modifier[];
+  onTick?: (ctx: EngineContext) => void;
+}
+
+export interface WeatherTransition {
+  to: string;
+  weight: number;
+  minMinutes: number;
+  maxMinutes: number;
+  onlyDay?: boolean;
+  onlyNight?: boolean;
+}
+
+export interface WeatherDef {
+  id: string;
+  name: string;
+  color: string;
+  badge?: string;
+  isRain?: boolean;
+  isSnow?: boolean;
+  transitions: Record<Season, WeatherTransition[]>;
+}
+
+export interface TimeState {
+  totalMinutes: number;
+  minute: number;
+  hour: number;
+  day: number;
+  month: number;
+  year: number;
+  dayOfWeek: number;
+  season: Season;
+  lunarPhase: number;
+  isDay: boolean;
+  weatherId: string;
+  weatherRemainingMinutes: number;
+}
+
+export interface GameSettings {
+  ticksPerSecond: number;
+  timescaleMinutesPerTick: number;
+  weekdayFormat: WeekdayFormat;
+  logLimit: number;
+  freezeLog: boolean;
+  muteCombatLog: boolean;
+  layoutPreset: "classic" | "stats-right";
+}
+
+export interface GameEvents {
+  tick: { totalMinutes: number; inCombat: boolean; sceneId: string };
+  idleTick: { sceneId: string };
+  dayPassed: { day: number; season: Season };
+  weekPassed: { week: number };
+  weatherChanged: { from: string; to: string };
+  attack: {
+    attacker: "player" | "enemy";
+    hit: boolean;
+    damage: number;
+    crit: boolean;
+    weaponType: WeaponType;
+    attackStat: AttackStat;
+    element: ElementType;
+    damageClass: DamageClass;
+    enemyDefId: string;
+    enemyRank: number;
+    targetSlot?: EquipSlot;
+    unarmoredHit?: boolean;
+  };
+  playerDodged: { enemyDefId: string; enemyRank: number };
+  enemyKilled: { enemyDefId: string; enemyRank: number; areaId: string | null };
+  areaCleared: { areaId: string };
+  playerDied: { killerDefId: string | null; killerRank: number };
+  playerLeveledUp: { level: number };
+  skillUnlocked: { skillId: string };
+  skillLeveledUp: { skillId: string; level: number };
+  skillMilestoneUnlocked: { skillId: string; level: number; description: string };
+  itemAdded: { itemId: string; amount: number };
+  itemUsed: { itemId: string; category: ItemCategory };
+  itemEquipped: { itemId: string; slot: EquipSlot };
+  sceneEntered: { sceneId: string; fromSceneId: string | null };
+  questStarted: { questId: string };
+  questCompleted: { questId: string };
+  energyEmptyTick: { sceneId: string };
+  stateChanged: { reason: string };
+  log: LogEntry;
+}
+
+/**
+ * Overridable core engine formulas and starting defaults.
+ * Changing any game balance curve only requires editing rules config.
+ */
+export interface EngineRules {
+  startMinutes: number;
+  startSceneId: string;
+  respawnSceneId: string;
+  startTitleId: string;
+  startWeatherId: string;
+  baseEnergyDrainPerTick: number;
+  startingStats: BaseStats;
+  startingGrowthPotential: StatGrowthPotential;
+  playerExpForNextLevel: (level: number) => number;
+  skillExpForNextLevel: (level: number) => number;
+  computeEfficiency: (energy: number, energyMax: number, floorBonus: number, effBonus: number) => number;
+  computePowerRank: (player: PlayerState) => number;
+}
+
+export interface SaveDataV1 {
+  schemaVersion: 1;
+  savedAt: string;
+  player: {
+    name: string;
+    titleId: string;
+    unlockedTitleIds: string[];
+    level: number;
+    exp: number;
+    hp: number;
+    energy: number;
+    wealth: number;
+    karma: number;
+    base: BaseStats;
+    growthPotential: StatGrowthPotential;
+    equipment: Record<EquipSlot, string | null>;
+    unlockedSlots: Record<EquipSlot, boolean>;
+    flags: Record<string, boolean | number | string>;
+    statsCounters: PlayerCounters;
+  };
+  time: {
+    totalMinutes: number;
+    weatherId: string;
+    weatherRemainingMinutes: number;
+  };
+  skills: Record<string, { totalXp: number; xpMultiplier: number; claimedMilestones: number[] }>;
+  inventory: InventoryItemInstance[];
+  effects: ActiveEffect[];
+  quests: Record<string, QuestState>;
+  currentSceneId: string;
+  unlockedActions: string[];
+  activeActionId: string | null;
+  settings: GameSettings;
+}
+
+/**
+ * Public command/query interface passed to content hooks (skills, scenes, quests, items).
+ */
+export interface EngineContext {
+  readonly player: PlayerState;
+  readonly time: TimeState;
+  readonly combat: CombatState;
+  readonly settings: GameSettings;
+  readonly currentSceneId: string;
+  readonly inventory: readonly InventoryItemInstance[];
+  readonly effects: readonly ActiveEffect[];
+  readonly activeActionId: string | null;
+  log(text: string, tone?: LogTone, isCombat?: boolean): void;
+  getSkill(skillId: string): SkillState | undefined;
+  getSkillLevel(skillId: string): number;
+  giveSkillXp(skillId: string, amount: number, applyMultiplier?: boolean): void;
+  giveExp(amount: number, raw?: boolean): void;
+  giveWealth(amount: number): void;
+  spendWealth(amount: number): boolean;
+  giveItem(itemId: string, amount?: number): InventoryItemInstance | null;
+  removeItem(uidOrItemId: string, amount?: number): boolean;
+  hasItem(itemId: string, amount?: number): boolean;
+  useItem(uid: string): boolean;
+  equipItem(uid: string, preferredSlot?: EquipSlot): boolean;
+  unequipSlot(slot: EquipSlot): boolean;
+  applyEffect(effectId: string, durationTicks: number, magnitude?: number): void;
+  removeEffect(effectId: string): void;
+  hasEffect(effectId: string): boolean;
+  heal(amount: number): number;
+  restoreEnergy(amount: number): number;
+  grantTitle(titleId: string): boolean;
+  unlockAction(actionId: string): boolean;
+  toggleAction(actionId: string): boolean;
+  moveToScene(sceneId: string): boolean;
+  enterArea(areaId: string): boolean;
+  retreatFromCombat(): void;
+  startQuest(questId: string): boolean;
+  getQuestState(questId: string): QuestState | undefined;
+  setFlag(key: string, value: boolean | number | string): void;
+  getFlag<T extends boolean | number | string>(key: string, fallback: T): T;
+  recalcStats(): void;
+}

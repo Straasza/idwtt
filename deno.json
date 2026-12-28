@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "lib": ["deno.window", "dom", "dom.iterable", "es2022"],
+    "noUncheckedIndexedAccess": true
+  },
+  "tasks": {
+    "check": "deno check src/main.ts tests/engine_test.ts tests/content_verify_test.ts",
+    "test": "deno test tests/",
+    "build": "deno bundle --platform browser --minify --sourcemap -o dist/bundle.js src/main.ts",
+    "build:dev": "deno bundle --platform browser --sourcemap -o dist/bundle.js src/main.ts",
+    "watch": "deno bundle --platform browser --sourcemap --watch -o dist/bundle.js src/main.ts",
+    "serve": "python3 scripts/preview_server.py --host 127.0.0.1 --port 8000",
+    "lint": "deno lint src/ tests/",
+    "fmt": "deno fmt src/ tests/"
+  },
+  "lint": {
+    "rules": {
+      "tags": ["recommended"]
+    }
+  }
+}
