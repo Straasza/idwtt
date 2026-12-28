@@ -4,8 +4,8 @@
  * ========================================================================== */
 
 @font-face {
-  font-family: "DotGothic16";
-  src: url("assets/fonts/DotGothic16-Regular.ttf") format("truetype");
+  font-family: "Kosugi";
+  src: url("assets/fonts/Kosugi-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -28,7 +28,7 @@
   --gold: #d1a040;
   --gold-pale: #f5e493;
 
-  --font-main: "DotGothic16", "MS Gothic", "MS PGothic", monospace;
+  --font-main: "Kosugi", "MS Gothic", "MS PGothic", sans-serif;
 }
 
 * {
@@ -43,9 +43,9 @@ body {
   background: var(--ink-teal);
   color: var(--ink);
   font-family: var(--font-main);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 400;
-  line-height: 1.18;
+  line-height: 1.22;
   min-height: 100vh;
 }
 
@@ -54,20 +54,23 @@ body {
   cursor: default;
 }
 
-/* --- Desktop-First CSS Grid Shell (Mobile-Ready Fallback Below 980px) --- */
+/* --- Desktop-First CSS Grid Shell (Viewport-Fit on Desktop, Stack < 980px) --- */
 
 .app-shell {
   display: grid;
   gap: 8px;
-  padding: 8px 8px 34px 8px;
+  padding: 6px 8px 30px 8px;
   max-width: 1290px;
+  height: 100dvh;
+  max-height: 860px;
+  min-height: 580px;
   margin: 0;
 }
 
 /* Classic Proto23 5-panel grid */
 .app-shell.layout-classic {
   grid-template-columns: 390px 530px 340px;
-  grid-template-rows: 312px 432px;
+  grid-template-rows: minmax(276px, 304px) minmax(0, 1fr);
   grid-template-areas:
     "player    combat log"
     "inventory center log";
@@ -76,7 +79,7 @@ body {
 /* Alternate preset: Stats top-right, Inventory bottom-left */
 .app-shell.layout-stats-right {
   grid-template-columns: 340px 530px 390px;
-  grid-template-rows: 312px 432px;
+  grid-template-rows: minmax(276px, 304px) minmax(0, 1fr);
   grid-template-areas:
     "combat    center player"
     "inventory center log";
@@ -92,6 +95,11 @@ body {
 }
 
 @media (max-width: 980px) {
+  .app-shell {
+    height: auto;
+    max-height: none;
+    min-height: 100dvh;
+  }
   .app-shell.layout-classic,
   .app-shell.layout-stats-right {
     grid-template-columns: 1fr;
@@ -125,6 +133,7 @@ body {
   outline: 1px solid var(--ink);
   display: flex;
   flex-direction: column;
+  min-height: 0;
   overflow: hidden;
   position: relative;
 }
@@ -549,8 +558,8 @@ body {
   background: var(--cinnabar);
   color: var(--gold-pale);
   text-align: center;
-  letter-spacing: 0.16em;
-  font-size: 0.86em;
+  letter-spacing: 0.04em;
+  font-size: 0.9em;
   border-bottom: 2px solid var(--walnut);
 }
 
@@ -824,12 +833,17 @@ body {
 .coin-silver { color: var(--parchment); }
 .coin-copper { color: var(--peach); }
 
-/* --- Message Log Panel (Dual Mockup Themes: Parchment vs. Deep Ink) --- */
+/* --- Message Log Panel (Warm Parchment Chronicle) --- */
+
+.panel-log {
+  background: var(--parchment);
+  color: var(--ink);
+}
 
 .log-header {
   text-align: center;
   padding: 3px 6px;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.04em;
   font-size: 0.92em;
   background: var(--cinnabar);
   color: var(--gold-pale);
@@ -846,6 +860,11 @@ body {
   font-size: 0.85em;
   text-align: center;
   word-break: break-word;
+  border-bottom: 1px solid var(--parchment-aged);
+}
+
+.log-entry:hover {
+  background: var(--parchment-aged);
 }
 
 .log-controls {
@@ -881,61 +900,19 @@ body {
   color: var(--gold-pale);
 }
 
-/* Theme A: Warm Parchment Chronicle */
-.panel-log.log-theme-parchment {
-  background: var(--parchment);
-  color: var(--ink);
-}
-
-.panel-log.log-theme-parchment .log-entry {
-  border-bottom: 1px solid var(--parchment-aged);
-}
-
-.panel-log.log-theme-parchment .log-entry:hover {
-  background: var(--parchment-aged);
-}
-
-.log-theme-parchment .tone-info { color: var(--ink); }
-.log-theme-parchment .tone-combat { color: var(--walnut); }
-.log-theme-parchment .tone-playerHit { color: var(--jade-deep); }
-.log-theme-parchment .tone-enemyHit { color: var(--cinnabar); }
-.log-theme-parchment .tone-miss { color: var(--bronze); }
-.log-theme-parchment .tone-crit { color: var(--vermilion); background: var(--gold-pale); }
-.log-theme-parchment .tone-exp { color: var(--bronze); }
-.log-theme-parchment .tone-skill { color: var(--ink-teal); background: var(--celadon); }
-.log-theme-parchment .tone-perk { color: var(--parchment); background: var(--jade-deep); }
-.log-theme-parchment .tone-loot { color: var(--walnut); }
-.log-theme-parchment .tone-quest { color: var(--cinnabar); }
-.log-theme-parchment .tone-warning { color: var(--parchment); background: var(--cinnabar); }
-.log-theme-parchment .tone-system { color: var(--ink-teal); }
-
-/* Theme B: Deep Ink Scroll */
-.panel-log.log-theme-ink {
-  background: var(--ink);
-  color: var(--parchment);
-}
-
-.panel-log.log-theme-ink .log-entry {
-  border-bottom: 1px solid var(--ink-teal);
-}
-
-.panel-log.log-theme-ink .log-entry:hover {
-  background: var(--ink-teal);
-}
-
-.log-theme-ink .tone-info { color: var(--parchment); }
-.log-theme-ink .tone-combat { color: var(--gold); }
-.log-theme-ink .tone-playerHit { color: var(--celadon); }
-.log-theme-ink .tone-enemyHit { color: var(--peach); }
-.log-theme-ink .tone-miss { color: var(--parchment-aged); }
-.log-theme-ink .tone-crit { color: var(--gold-pale); background: var(--cinnabar); }
-.log-theme-ink .tone-exp { color: var(--gold); }
-.log-theme-ink .tone-skill { color: var(--celadon); }
-.log-theme-ink .tone-perk { color: var(--gold-pale); background: var(--jade-deep); }
-.log-theme-ink .tone-loot { color: var(--gold-pale); }
-.log-theme-ink .tone-quest { color: var(--peach); }
-.log-theme-ink .tone-warning { color: var(--vermilion); }
-.log-theme-ink .tone-system { color: var(--gold); }
+.panel-log .tone-info { color: var(--ink); }
+.panel-log .tone-combat { color: var(--walnut); }
+.panel-log .tone-playerHit { color: var(--jade-deep); }
+.panel-log .tone-enemyHit { color: var(--cinnabar); }
+.panel-log .tone-miss { color: var(--bronze); }
+.panel-log .tone-crit { color: var(--vermilion); background: var(--gold-pale); }
+.panel-log .tone-exp { color: var(--bronze); }
+.panel-log .tone-skill { color: var(--ink-teal); background: var(--celadon); }
+.panel-log .tone-perk { color: var(--parchment); background: var(--jade-deep); }
+.panel-log .tone-loot { color: var(--walnut); }
+.panel-log .tone-quest { color: var(--cinnabar); }
+.panel-log .tone-warning { color: var(--parchment); background: var(--cinnabar); }
+.panel-log .tone-system { color: var(--ink-teal); }
 
 /* --- Settings & Save Controls --- */
 

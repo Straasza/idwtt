@@ -125,7 +125,7 @@ export class CenterPanel {
   private renderSkillsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
     hdr.className = "section-bar";
-    hdr.textContent = "s k i l l s";
+    hdr.textContent = "Skills";
     container.appendChild(hdr);
 
     const unlocked = this.engine.skillSystem.getUnlockedStates();
@@ -167,7 +167,7 @@ export class CenterPanel {
   private renderActionsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
     hdr.className = "section-bar";
-    hdr.textContent = "a c t i o n   l i s t";
+    hdr.textContent = "Action List";
     container.appendChild(hdr);
 
     const unlocked = [...this.engine.unlockedActions];
@@ -202,7 +202,7 @@ export class CenterPanel {
   private renderQuestsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
     hdr.className = "section-bar";
-    hdr.textContent = "j o u r n a l";
+    hdr.textContent = "Journal";
     container.appendChild(hdr);
 
     const all = [...this.engine.sceneQuestSystem.quests.values()];
@@ -242,7 +242,7 @@ export class CenterPanel {
   private renderSettingsView(container: HTMLElement): void {
     const hdr = document.createElement("div");
     hdr.className = "section-bar";
-    hdr.textContent = "s e t t i n g s";
+    hdr.textContent = "Settings";
     container.appendChild(hdr);
 
     // Layout preset
@@ -261,23 +261,6 @@ export class CenterPanel {
     });
     layoutRow.appendChild(layoutSel);
     container.appendChild(layoutRow);
-
-    // Message log surface toggle (Parchment vs Deep Ink mockup comparison)
-    const logRow = document.createElement("div");
-    logRow.className = "setting-row";
-    logRow.innerHTML = `<span>Message log surface</span>`;
-    const logSel = document.createElement("select");
-    logSel.className = "setting-select";
-    logSel.innerHTML =
-      `<option value="parchment">Parchment chronicle</option>` +
-      `<option value="ink">Deep ink scroll</option>`;
-    logSel.value = this.engine.settings.logTheme;
-    logSel.addEventListener("change", () => {
-      this.engine.settings.logTheme = logSel.value as "parchment" | "ink";
-      this.onSettingsUpdated();
-    });
-    logRow.appendChild(logSel);
-    container.appendChild(logRow);
 
     // Tick speed
     const speedRow = document.createElement("div");

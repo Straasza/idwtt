@@ -9,7 +9,6 @@ export class LogPanel {
   constructor(
     private readonly root: HTMLElement,
     private readonly engine: GameEngine,
-    private readonly onThemeChanged: () => void,
   ) {
     this.mount();
   }
@@ -19,7 +18,7 @@ export class LogPanel {
 
     const header = document.createElement("div");
     header.className = "log-header";
-    header.textContent = "m e s s a g e   l o g";
+    header.textContent = "Message Log";
 
     this.listEl = document.createElement("div");
     this.listEl.className = "log-list";
@@ -28,18 +27,11 @@ export class LogPanel {
     this.controlsEl.className = "log-controls";
 
     this.root.append(header, this.listEl, this.controlsEl);
-    this.applyThemeClass();
     this.renderControls();
     this.renderLogs(true);
   }
 
-  applyThemeClass(): void {
-    this.root.classList.remove("log-theme-parchment", "log-theme-ink");
-    this.root.classList.add(`log-theme-${this.engine.settings.logTheme}`);
-  }
-
   render(): void {
-    this.applyThemeClass();
     const logs = this.engine.logs;
     const latestId = logs.length > 0 ? logs[logs.length - 1]!.id : 0;
     if (latestId !== this.renderedLastId || (logs.length === 0 && this.listEl.childElementCount > 0)) {
@@ -84,18 +76,6 @@ export class LogPanel {
       this.renderControls();
     });
 
-    // Live mockup toggle: Parchment Chronicle vs Deep Ink Scroll
-    const themeBtn = document.createElement("button");
-    themeBtn.className = "log-ctrl-btn";
-    themeBtn.textContent = s.logTheme === "parchment" ? "log:paper" : "log:ink";
-    themeBtn.title = "Toggle Parchment vs Deep Ink message log mockup";
-    themeBtn.addEventListener("click", () => {
-      s.logTheme = s.logTheme === "parchment" ? "ink" : "parchment";
-      this.applyThemeClass();
-      this.renderControls();
-      this.onThemeChanged();
-    });
-
     const clearBtn = document.createElement("button");
     clearBtn.className = "log-ctrl-btn";
     clearBtn.textContent = "CLR";
@@ -104,6 +84,6 @@ export class LogPanel {
       this.renderLogs(true);
     });
 
-    this.controlsEl.append(freezeBtn, muteBtn, themeBtn, clearBtn);
+    this.controlsEl.append(freezeBtn, muteBtn, clearBtn);
   }
 }

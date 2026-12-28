@@ -12,8 +12,8 @@ All colors must come from the indexed Xianxia palette below. Do **not** introduc
 | Token | Hex | Role |
 |---|---|---|
 | `--ink-teal` | `#233e4c` | Page backdrop canvas behind all windows |
-| `--ink` | `#191924` | Primary calligraphy ink text, bar troughs, dark log/tooltip background |
-| `--parchment` | `#f5ebd7` | Primary window surface (World, Stats, Inventory, Parchment Log) |
+| `--ink` | `#191924` | Primary calligraphy ink text, bar troughs, tooltip background |
+| `--parchment` | `#f5ebd7` | Primary window surface (World, Stats, Inventory, Message Log chronicle) |
 | `--parchment-aged` | `#d7c8b0` | Secondary surface, item slots, alternating stripes, utility strip |
 | `--walnut` | `#663524` | Outer hard window borders (2–3px solid) and structural dividers |
 | `--bronze` | `#9e632f` | Inner trim, subtle hairline separators, hover accents, EXP bar shade |
@@ -35,10 +35,10 @@ All colors must come from the indexed Xianxia palette below. Do **not** introduc
 
 ## 2. Typography & Visual Hierarchy
 
-- **Font:** Self-hosted `DotGothic16` (OFL, stored in `assets/fonts/DotGothic16-Regular.ttf`) with fallback `"MS Gothic", monospace`. Narrow, crisp 16px pixel-gothic pitch that renders consistently across Windows, Linux, macOS, and Android, with full CJK support (`月火水木金土日`).
-- **Line-height:** Tight (`~1.15–1.2`), matching classic dense browser RPG tables.
+- **Font:** Self-hosted `Kosugi` (Apache 2.0, stored in `assets/fonts/Kosugi-Regular.ttf`) with fallback `"MS Gothic", "MS PGothic", sans-serif`. Motoya Japanese gothic typeface closely matching Windows `MS Gothic` / classic Japanese web RPGs, crisp at `15px` across Windows, Linux, macOS, and Android, with full CJK support (`月火水木金土日`) and zero overlap with terminal-pixel `VT323` vibecoded aesthetics.
+- **Line-height:** Tight (`1.22`), matching classic dense browser RPG tables.
 - **No bold spam:** Hierarchy comes from lacquer plaques, borders, color, and alignment—not `<strong>` or oversized headings.
-- **Terse raw labels:** Lowercase stat/bar labels (`hp:`, `exp:`, `energy:`, `rank:`, `lvl: 1 'Title'`), wide-spaced panel headers where appropriate (`m e s s a g e   l o g`), zero typographic middots (`·`) or em-dashes (`—`).
+- **Terse raw labels:** Lowercase stat/bar labels (`hp:`, `exp:`, `energy:`, `rank:`, `lvl: 1 'Title'`), normal un-spaced panel headers (`Message Log`, `Skills`, `Journal`), zero typographic middots (`·`) or em-dashes (`—`).
 
 ---
 

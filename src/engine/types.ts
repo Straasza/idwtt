@@ -474,7 +474,6 @@ export interface GameSettings {
   freezeLog: boolean;
   muteCombatLog: boolean;
   layoutPreset: "classic" | "stats-right";
-  logTheme: "parchment" | "ink";
   autosave: boolean;
   revealAllTabs: boolean;
 }

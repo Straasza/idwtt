@@ -46,11 +46,7 @@ export class GameApp {
       this.tooltip,
       () => this.applySettings(),
     );
-    this.logPanel = new LogPanel(
-      requireElement("panel-log"),
-      engine,
-      () => this.centerPanel.render(),
-    );
+    this.logPanel = new LogPanel(requireElement("panel-log"), engine);
 
     this.ticker = new BackgroundTicker(() => {
       this.engine.tick();
@@ -93,7 +89,6 @@ export class GameApp {
   private applySettings(): void {
     this.appRoot.classList.remove("layout-classic", "layout-stats-right");
     this.appRoot.classList.add(`layout-${this.engine.settings.layoutPreset}`);
-    this.logPanel.applyThemeClass();
     this.ticker.start(this.engine.settings.ticksPerSecond);
     this.scheduleRender();
   }
