@@ -110,5 +110,5 @@ Unlike Proto23 (ephemeral click-through callbacks) and YAIR (flat `Textline` top
 ## 5. Pending UI & Infrastructure Queue
 
 - [x] Lock in final font (`Kosugi`, Apache 2.0), remove temporary `fontTester.ts` + `assets/fonts/test/`.
-- [ ] Set up GitHub repo + GitHub Actions static Pages deploy to `straasza.github.io/idwtt/`.
+- [ ] Create `Straasza/idwtt` repo on GitHub, enable Pages (`Source: GitHub Actions`), and push `main` (workflow already added in `.github/workflows/deploy-pages.yml`).
 - [ ] Future UI flourishes (see `UI_PHILOSOPHY.md`): pixel corner ticks, custom 16×16 pixel sprites, touch-device tooltip drawer.
