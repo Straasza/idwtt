@@ -2,110 +2,267 @@ import type { GameEngine } from "../../engine/engine.ts";
 import { LUNAR_PHASES } from "../../engine/rules.ts";
 import { decodeSaveBase64, encodeSaveBase64, saveToLocalStorage } from "../../engine/save.ts";
 import { formatCalendarTime, formatWeekday } from "../../engine/time.ts";
-import type { WeekdayFormat } from "../../engine/types.ts";
-import { escapeHtml, formatInt } from "../format.ts";
+import type { PageBgPreset, WeekdayFormat } from "../../engine/types.ts";
+import { escapeHtml, formatInt, PAGE_BG_PRESETS } from "../format.ts";
 import type { TooltipController } from "../tooltip.ts";
 
 export type CenterTab = "scene" | "skills" | "actions" | "quests" | "settings";
 
+const TAB_ORDER: readonly CenterTab[] = ["scene", "skills", "actions", "quests", "settings"];
+
 export class CenterPanel {
   private activeTab: CenterTab = "scene";
   private saveStatusMessage = "";
+  private headerEl!: HTMLElement;
+  private contentEl!: HTMLElement;
+  private tabButtons = new Map<CenterTab, HTMLButtonElement>();
+  private activeFillEl: HTMLElement | null = null;
+  private activeMetaEl: HTMLElement | null = null;
+  private lastContentKey = "";
+  private lastHeaderKey = "";
 
   constructor(
     private readonly root: HTMLElement,
     private readonly engine: GameEngine,
     private readonly tooltip: TooltipController,
     private readonly onSettingsUpdated: () => void,
-  ) {}
-
-  render(): void {
-    this.root.innerHTML = "";
-    this.root.appendChild(this.renderHeader());
-
-    const content = document.createElement("div");
-    content.className = "center-content";
-
-    if (this.activeTab === "scene") this.renderSceneView(content);
-    else if (this.activeTab === "skills") this.renderSkillsView(content);
-    else if (this.activeTab === "actions") this.renderActionsView(content);
-    else if (this.activeTab === "quests") this.renderQuestsView(content);
-    else this.renderSettingsView(content);
-
-    this.root.appendChild(content);
-    this.root.appendChild(this.renderTabBar());
+  ) {
+    this.mountShell();
   }
 
-  private renderHeader(): HTMLElement {
+  /**
+   * Mount static shell + persistent tab buttons once so frequent ticks never
+   * destroy a button mid-click.
+   */
+  private mountShell(): void {
+    this.root.innerHTML = "";
+    this.headerEl = document.createElement("div");
+    this.headerEl.className = "world-header";
+
+    this.contentEl = document.createElement("div");
+    this.contentEl.className = "center-content";
+
+    const tabBar = document.createElement("div");
+    tabBar.className = "tab-bar";
+    for (const key of TAB_ORDER) {
+      const btn = document.createElement("button");
+      btn.className = "tab-btn";
+      btn.addEventListener("click", () => {
+        if (btn.classList.contains("locked")) return;
+        this.activeTab = key;
+        this.render();
+      });
+      this.tabButtons.set(key, btn);
+      tabBar.appendChild(btn);
+    }
+
+    this.root.append(this.headerEl, this.contentEl, tabBar);
+  }
+
+  /** Fast in-place progress update during 10Hz task ticks (no DOM rebuild). */
+  updateTaskProgress(): void {
+    if (this.activeTab !== "scene") return;
+    const task = this.engine.activeTask;
+    if (!task || !this.activeFillEl || !this.activeMetaEl) return;
+
+    const pct = Math.max(0, Math.min(100, (task.elapsedMs / task.durationMs) * 100));
+    this.activeFillEl.style.width = `${pct.toFixed(1)}%`;
+
+    const leftSec = Math.max(0, (task.durationMs - task.elapsedMs) / 1000);
+    this.activeMetaEl.textContent = task.paused
+      ? `${leftSec.toFixed(1)}s [paused]`
+      : `${leftSec.toFixed(1)}s [pause]`;
+  }
+
+  render(): void {
+    this.renderHeader();
+
+    const nextKey = this.computeContentKey();
+    if (nextKey === this.lastContentKey) {
+      if (this.activeTab === "scene") this.updateTaskProgress();
+      this.updateTabBar();
+      return;
+    }
+    this.lastContentKey = nextKey;
+    this.activeFillEl = null;
+    this.activeMetaEl = null;
+    this.contentEl.innerHTML = "";
+
+    if (this.activeTab === "scene") this.renderSceneView(this.contentEl);
+    else if (this.activeTab === "skills") this.renderSkillsView(this.contentEl);
+    else if (this.activeTab === "actions") this.renderActionsView(this.contentEl);
+    else if (this.activeTab === "quests") this.renderQuestsView(this.contentEl);
+    else this.renderSettingsView(this.contentEl);
+
+    this.updateTabBar();
+  }
+
+  /** Structural signature of the active tab so 1s ticks never nuke open selects or hovered buttons. */
+  private computeContentKey(): string {
+    if (this.activeTab === "scene") {
+      const scene = this.engine.sceneQuestSystem.getCurrentScene();
+      const desc =
+        typeof scene.description === "function" ? scene.description(this.engine) : scene.description;
+      const task = this.engine.activeTask;
+      const taskSig = task ? `${task.sceneId}:${task.choiceId}:${task.paused ? "p" : "r"}` : "none";
+      const choiceSigs = scene.choices.map((c) => {
+        const vis = c.visible ? c.visible(this.engine) : true;
+        if (!vis) return `${c.id}:0`;
+        const en = c.enabled ? c.enabled(this.engine) : true;
+        const lbl = typeof c.label === "function" ? c.label(this.engine) : c.label;
+        return `${c.id}:1:${en ? 1 : 0}:${lbl}`;
+      });
+      return `scene|${scene.id}|${desc}|${taskSig}|${choiceSigs.join(",")}`;
+    }
+    if (this.activeTab === "skills") {
+      const skSig = this.engine.skillSystem
+        .getUnlockedStates()
+        .map((s) => `${s.id}:${s.level}:${Math.floor(s.currentXp)}`)
+        .join(",");
+      return `skills|${skSig}`;
+    }
+    if (this.activeTab === "actions") {
+      const actSig = [...this.engine.unlockedActions]
+        .map((id) => {
+          const def = this.engine.content.actions.get(id);
+          const can = !def?.condition || def.condition(this.engine);
+          return `${id}:${this.engine.activeActionId === id ? 1 : 0}:${can ? 1 : 0}`;
+        })
+        .join(",");
+      return `actions|${actSig}`;
+    }
+    if (this.activeTab === "quests") {
+      const qSig = [...this.engine.sceneQuestSystem.quests.values()]
+        .map((q) => `${q.id}:${q.status}:${Object.values(q.progress).join("/")}`)
+        .join(",");
+      return `quests|${qSig}`;
+    }
+    const s = this.engine.settings;
+    return `settings|${s.layoutPreset}|${s.pageBg}|${s.ticksPerSecond}|${s.revealAllTabs}|${this.saveStatusMessage}`;
+  }
+
+  private renderHeader(): void {
     const t = this.engine.time;
     const scene = this.engine.sceneQuestSystem.getCurrentScene();
-    const weather = this.engine.timeSystem.getCurrentWeather();
-    const moon = LUNAR_PHASES[t.lunarPhase] ?? LUNAR_PHASES[0]!;
+    const locName =
+      typeof scene.locationName === "function" ? scene.locationName(this.engine) : scene.locationName;
+    const headerKey = this.engine.content.rules.enableClock
+      ? `${locName}|${scene.isIndoors}|${t.totalMinutes}|${t.weatherId}|${this.engine.settings.weekdayFormat}`
+      : `${locName}|${scene.isIndoors}`;
+    if (headerKey === this.lastHeaderKey) return;
+    this.lastHeaderKey = headerKey;
 
-    const header = document.createElement("div");
-    header.className = "world-header";
+    this.headerEl.innerHTML = "";
 
     const loc = document.createElement("div");
     loc.innerHTML =
-      `<div style="font-size:0.8em;color:#d7c8b0">Location:</div>` +
+      `<div style="font-size:0.8em;color:#f5ebd7">Location:</div>` +
       `<div class="world-location">${
-        scene.isIndoors ? `|${escapeHtml(scene.locationName)}|` : escapeHtml(scene.locationName)
+        scene.isIndoors ? `|${escapeHtml(locName)}|` : escapeHtml(locName)
       }</div>`;
+    this.headerEl.append(loc);
 
-    const right = document.createElement("div");
-    right.className = "world-clock-block";
+    if (this.engine.content.rules.enableClock) {
+      const weather = this.engine.timeSystem.getCurrentWeather();
+      const moon = LUNAR_PHASES[t.lunarPhase] ?? LUNAR_PHASES[0]!;
+      const right = document.createElement("div");
+      right.className = "world-clock-block";
 
-    const weatherRow = document.createElement("div");
-    weatherRow.className = "world-weather";
-    const seasonLabel = t.season.charAt(0).toUpperCase() + t.season.slice(1);
-    weatherRow.innerHTML =
-      `<span class="season-tag season-${t.season}">${seasonLabel}</span>` +
-      `<span style="color:${weather?.color ?? "#f5ebd7"}">${escapeHtml(weather?.name ?? t.weatherId)}</span>` +
-      (!t.isDay ? `<span title="${escapeHtml(moon.name)}" style="color:#f5e493">${moon.symbol}</span>` : "");
+      const weatherRow = document.createElement("div");
+      weatherRow.className = "world-weather";
+      const seasonLabel = t.season.charAt(0).toUpperCase() + t.season.slice(1);
+      weatherRow.innerHTML =
+        `<span class="season-tag season-${t.season}">${seasonLabel}</span>` +
+        `<span style="color:${weather?.color ?? "#f5ebd7"}">${escapeHtml(weather?.name ?? t.weatherId)}</span>` +
+        (!t.isDay ? `<span title="${escapeHtml(moon.name)}" style="color:#f5e493">${moon.symbol}</span>` : "");
 
-    const timeRow = document.createElement("div");
-    timeRow.className = "world-time";
-    const wd = formatWeekday(t.dayOfWeek, this.engine.settings.weekdayFormat);
-    timeRow.textContent = `${wd} ${formatCalendarTime(t)}`;
-    timeRow.addEventListener("click", () => {
-      const order: WeekdayFormat[] = ["short", "long", "jp"];
-      const idx = order.indexOf(this.engine.settings.weekdayFormat);
-      this.engine.settings.weekdayFormat = order[(idx + 1) % order.length]!;
-      this.render();
-    });
+      const timeRow = document.createElement("div");
+      timeRow.className = "world-time";
+      const wd = formatWeekday(t.dayOfWeek, this.engine.settings.weekdayFormat);
+      timeRow.textContent = `${wd} ${formatCalendarTime(t)}`;
+      timeRow.addEventListener("click", () => {
+        const order: WeekdayFormat[] = ["short", "long", "jp"];
+        const idx = order.indexOf(this.engine.settings.weekdayFormat);
+        this.engine.settings.weekdayFormat = order[(idx + 1) % order.length]!;
+        this.renderHeader();
+      });
 
-    right.append(weatherRow, timeRow);
-    header.append(loc, right);
-    return header;
+      right.append(weatherRow, timeRow);
+      this.headerEl.append(right);
+    }
   }
 
   private renderSceneView(container: HTMLElement): void {
     const scene = this.engine.sceneQuestSystem.getCurrentScene();
-    const desc = document.createElement("div");
-    desc.className = "scene-desc";
-    desc.textContent = typeof scene.description === "function"
-      ? scene.description(this.engine)
-      : scene.description;
-    container.appendChild(desc);
+    const descText =
+      typeof scene.description === "function" ? scene.description(this.engine) : scene.description;
+
+    if (descText.trim().length > 0) {
+      const desc = document.createElement("div");
+      desc.className = "scene-desc";
+      desc.textContent = descText;
+      container.appendChild(desc);
+    }
 
     const list = document.createElement("div");
     list.className = "choice-list";
+    const activeTask = this.engine.activeTask;
 
     for (const choice of scene.choices) {
       if (choice.visible && !choice.visible(this.engine)) continue;
 
       const enabled = choice.enabled ? choice.enabled(this.engine) : true;
+      const isThisTask =
+        activeTask !== null &&
+        activeTask.sceneId === scene.id &&
+        activeTask.choiceId === choice.id;
+      const isPaused = isThisTask && activeTask.paused;
+      const isRunning = isThisTask && !activeTask.paused;
+
       const btn = document.createElement("button");
-      btn.className = `choice-btn ${choice.tone ? `tone-${choice.tone}` : ""}`;
+      btn.className = `choice-btn ${choice.tone ? `tone-${choice.tone}` : ""} ${
+        isRunning ? "is-running" : isPaused ? "is-paused" : ""
+      }`;
       btn.disabled = !enabled;
 
-      const labelText = typeof choice.label === "function"
-        ? choice.label(this.engine)
-        : choice.label;
+      const labelText = typeof choice.label === "function" ? choice.label(this.engine) : choice.label;
       const disabledHint = !enabled && choice.disabledReason
         ? ` (${typeof choice.disabledReason === "function" ? choice.disabledReason(this.engine) : choice.disabledReason})`
         : "";
-      btn.textContent = labelText + disabledHint;
+
+      if (isThisTask && activeTask) {
+        const pct = Math.max(0, Math.min(100, (activeTask.elapsedMs / activeTask.durationMs) * 100));
+        const fill = document.createElement("div");
+        fill.className = "choice-btn-fill";
+        fill.style.width = `${pct.toFixed(1)}%`;
+        btn.appendChild(fill);
+        this.activeFillEl = fill;
+      }
+
+      const contentSpan = document.createElement("span");
+      contentSpan.className = "choice-btn-content";
+      const textSpan = document.createElement("span");
+      textSpan.textContent = labelText + disabledHint;
+      contentSpan.appendChild(textSpan);
+
+      if (choice.durationSec && choice.durationSec > 0) {
+        const meta = document.createElement("span");
+        meta.className = "choice-meta";
+        if (isThisTask && activeTask) {
+          const leftSec = Math.max(0, (activeTask.durationMs - activeTask.elapsedMs) / 1000);
+          meta.textContent = activeTask.paused
+            ? `${leftSec.toFixed(1)}s [paused]`
+            : `${leftSec.toFixed(1)}s [pause]`;
+          this.activeMetaEl = meta;
+        } else {
+          meta.textContent = choice.repeatable
+            ? `${choice.durationSec.toFixed(1)}s ∞`
+            : `${choice.durationSec.toFixed(1)}s`;
+        }
+        contentSpan.appendChild(meta);
+      }
+
+      btn.appendChild(contentSpan);
 
       if (choice.description) {
         this.tooltip.attach(btn, () => ({
@@ -114,7 +271,7 @@ export class CenterPanel {
         }));
       }
 
-      btn.addEventListener("click", () => choice.action(this.engine));
+      btn.addEventListener("click", () => this.engine.triggerChoice(choice.id));
       list.appendChild(btn);
     }
 
@@ -155,7 +312,7 @@ export class CenterPanel {
         const parts = [def.effectSummary(st.level)];
         if (nextMs) parts.push(`Next perk (lvl ${nextMs.level}): ${nextMs.description}`);
         return {
-          title: `${def.fullName ?? def.name} (lvl ${st.level})`,
+          title: `${def.name} (lvl ${st.level})`,
           body: def.description,
           footer: parts.join(" | "),
         };
@@ -262,6 +419,26 @@ export class CenterPanel {
     layoutRow.appendChild(layoutSel);
     container.appendChild(layoutRow);
 
+    // Page background preset (user-facing setting)
+    const bgRow = document.createElement("div");
+    bgRow.className = "setting-row";
+    bgRow.innerHTML = `<span>Background color</span>`;
+    const bgSel = document.createElement("select");
+    bgSel.className = "setting-select";
+    for (const preset of PAGE_BG_PRESETS) {
+      const opt = document.createElement("option");
+      opt.value = preset.id;
+      opt.textContent = preset.label;
+      bgSel.appendChild(opt);
+    }
+    bgSel.value = this.engine.settings.pageBg;
+    bgSel.addEventListener("change", () => {
+      this.engine.settings.pageBg = bgSel.value as PageBgPreset;
+      this.onSettingsUpdated();
+    });
+    bgRow.appendChild(bgSel);
+    container.appendChild(bgRow);
+
     // Tick speed
     const speedRow = document.createElement("div");
     speedRow.className = "setting-row";
@@ -295,6 +472,26 @@ export class CenterPanel {
     });
     devRow.appendChild(devChk);
     container.appendChild(devRow);
+
+    // Chapter state switcher (Ch.0 Servant Tutorial vs Ch.1 Sandbox)
+    const chapRow = document.createElement("div");
+    chapRow.className = "setting-row";
+    chapRow.innerHTML = `<span>Test chapter state</span>`;
+    const chapBtns = document.createElement("div");
+    chapBtns.className = "utility-group";
+    const ch0Btn = this.makeBtn("Ch.0 Tutorial", () => {
+      this.engine.hardReset();
+      this.activeTab = "scene";
+      this.onSettingsUpdated();
+    });
+    const ch1Btn = this.makeBtn("Ch.1 Sandbox", () => {
+      this.engine.enterChapter1Sandbox();
+      this.activeTab = "scene";
+      this.onSettingsUpdated();
+    });
+    chapBtns.append(ch0Btn, ch1Btn);
+    chapRow.appendChild(chapBtns);
+    container.appendChild(chapRow);
 
     // Export / Import
     const saveWrap = document.createElement("div");
@@ -337,35 +534,28 @@ export class CenterPanel {
     container.appendChild(saveWrap);
   }
 
-  private renderTabBar(): HTMLElement {
-    const bar = document.createElement("div");
-    bar.className = "tab-bar";
-
+  private updateTabBar(): void {
     const reveal = this.engine.settings.revealAllTabs;
-    const hasSkills = reveal || this.engine.skillSystem.getUnlockedStates().length > 0;
+    const hasSkills = true; // Skills tab is always accessible from the start
     const hasActions = reveal || this.engine.unlockedActions.size > 0;
     const hasQuests = reveal || this.engine.sceneQuestSystem.quests.size > 0;
 
-    const tabs: Array<{ key: CenterTab; label: string; unlocked: boolean }> = [
-      { key: "scene", label: "world", unlocked: true },
-      { key: "skills", label: hasSkills ? "skills" : "???????", unlocked: hasSkills },
-      { key: "actions", label: hasActions ? "actions" : "???????", unlocked: hasActions },
-      { key: "quests", label: hasQuests ? "journal" : "???????", unlocked: hasQuests },
-      { key: "settings", label: "settings", unlocked: true },
-    ];
+    const specs: Record<CenterTab, { label: string; unlocked: boolean }> = {
+      scene: { label: "world", unlocked: true },
+      skills: { label: "skills", unlocked: hasSkills },
+      actions: { label: hasActions ? "actions" : "???????", unlocked: hasActions },
+      quests: { label: hasQuests ? "journal" : "???????", unlocked: hasQuests },
+      settings: { label: "settings", unlocked: true },
+    };
 
-    for (const tab of tabs) {
-      const btn = document.createElement("button");
-      btn.className = `tab-btn ${this.activeTab === tab.key ? "active" : ""} ${!tab.unlocked ? "locked" : ""}`;
-      btn.textContent = tab.label;
-      btn.addEventListener("click", () => {
-        if (!tab.unlocked) return;
-        this.activeTab = tab.key;
-        this.render();
-      });
-      bar.appendChild(btn);
+    for (const key of TAB_ORDER) {
+      const btn = this.tabButtons.get(key);
+      if (!btn) continue;
+      const spec = specs[key];
+      btn.textContent = spec.label;
+      btn.classList.toggle("active", this.activeTab === key);
+      btn.classList.toggle("locked", !spec.unlocked);
     }
-    return bar;
   }
 
   private makeBtn(label: string, onClick: () => void): HTMLButtonElement {

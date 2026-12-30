@@ -4,6 +4,7 @@ import {
   loadFromLocalStorage,
   saveToLocalStorage,
 } from "../engine/save.ts";
+import { PAGE_BG_PRESETS } from "./format.ts";
 import { CenterPanel } from "./panels/centerPanel.ts";
 import { CombatPanel } from "./panels/combatPanel.ts";
 import { InventoryPanel } from "./panels/inventoryPanel.ts";
@@ -13,6 +14,7 @@ import { BackgroundTicker } from "./ticker.ts";
 import { TooltipController } from "./tooltip.ts";
 
 const APP_VERSION = "v0.1";
+const STEP_MS = 100;
 
 /**
  * Wires the headless GameEngine to the 5 DOM panels, pinned bottom utility strip,
@@ -21,6 +23,10 @@ const APP_VERSION = "v0.1";
 export class GameApp {
   private readonly appRoot: HTMLElement;
   private readonly utilityBar: HTMLElement;
+  private readonly playerEl: HTMLElement;
+  private readonly combatEl: HTMLElement;
+  private readonly inventoryEl: HTMLElement;
+  private readonly logEl: HTMLElement;
   private readonly tooltip: TooltipController;
   private readonly playerPanel: PlayerPanel;
   private readonly combatPanel: CombatPanel;
@@ -28,32 +34,38 @@ export class GameApp {
   private readonly centerPanel: CenterPanel;
   private readonly logPanel: LogPanel;
   private readonly ticker: BackgroundTicker;
-  private tickCountSinceSave = 0;
+  private stepsSinceSave = 0;
   private renderQueued = false;
+  private onlyTaskDirty = false;
   private lastSavedLabel = "not saved";
+  private lastUtilityKey = "";
 
   constructor(private readonly engine: GameEngine) {
     this.appRoot = requireElement("app");
     this.utilityBar = requireElement("utility-bar");
+    this.playerEl = requireElement("panel-player");
+    this.combatEl = requireElement("panel-combat");
+    this.inventoryEl = requireElement("panel-inventory");
+    this.logEl = requireElement("panel-log");
     this.tooltip = new TooltipController(requireElement("tooltip"));
 
-    this.playerPanel = new PlayerPanel(requireElement("panel-player"), engine, this.tooltip);
-    this.combatPanel = new CombatPanel(requireElement("panel-combat"), engine, this.tooltip);
-    this.inventoryPanel = new InventoryPanel(requireElement("panel-inventory"), engine, this.tooltip);
+    this.playerPanel = new PlayerPanel(this.playerEl, engine, this.tooltip);
+    this.combatPanel = new CombatPanel(this.combatEl, engine, this.tooltip);
+    this.inventoryPanel = new InventoryPanel(this.inventoryEl, engine, this.tooltip);
     this.centerPanel = new CenterPanel(
       requireElement("panel-center"),
       engine,
       this.tooltip,
       () => this.applySettings(),
     );
-    this.logPanel = new LogPanel(requireElement("panel-log"), engine);
+    this.logPanel = new LogPanel(this.logEl, engine);
 
     this.ticker = new BackgroundTicker(() => {
-      this.engine.tick();
+      this.engine.step(STEP_MS * this.engine.settings.ticksPerSecond);
       if (this.engine.settings.autosave) {
-        this.tickCountSinceSave += 1;
-        if (this.tickCountSinceSave >= 15) {
-          this.tickCountSinceSave = 0;
+        this.stepsSinceSave += 1;
+        if (this.stepsSinceSave >= 150) {
+          this.stepsSinceSave = 0;
           if (saveToLocalStorage(this.engine.exportSave())) {
             this.lastSavedLabel = `saved ${shortWallTime()}`;
             this.renderUtilityBar();
@@ -73,7 +85,9 @@ export class GameApp {
       this.engine.log("Save loaded.", "system");
     }
 
-    this.engine.events.on("stateChanged", () => this.scheduleRender());
+    this.engine.events.on("stateChanged", ({ reason }) =>
+      this.scheduleRender(reason === "taskProgress")
+    );
     this.engine.events.on("log", () => this.logPanel.render());
 
     globalThis.addEventListener("beforeunload", () => {
@@ -89,20 +103,42 @@ export class GameApp {
   private applySettings(): void {
     this.appRoot.classList.remove("layout-classic", "layout-stats-right");
     this.appRoot.classList.add(`layout-${this.engine.settings.layoutPreset}`);
-    this.ticker.start(this.engine.settings.ticksPerSecond);
-    this.scheduleRender();
+    const bgPreset =
+      PAGE_BG_PRESETS.find((p) => p.id === this.engine.settings.pageBg) ?? PAGE_BG_PRESETS[0]!;
+    document.documentElement.style.setProperty("--page-bg", bgPreset.hex);
+    // Fixed 10Hz worker step; ticksPerSecond scales simulated dtMs cleanly.
+    this.ticker.start(10);
+    this.scheduleRender(false);
   }
 
-  private scheduleRender(): void {
+  private scheduleRender(taskOnly: boolean): void {
+    if (!this.renderQueued) {
+      this.onlyTaskDirty = taskOnly;
+    } else if (!taskOnly) {
+      this.onlyTaskDirty = false;
+    }
     if (this.renderQueued) return;
     this.renderQueued = true;
     queueMicrotask(() => {
       this.renderQueued = false;
-      this.renderAll();
+      if (this.onlyTaskDirty) {
+        this.centerPanel.updateTaskProgress();
+      } else {
+        this.renderAll();
+      }
     });
   }
 
+  private syncPanelVisibility(): void {
+    const rev = this.engine.player.revealedPanels;
+    this.combatEl.classList.toggle("panel-hidden", !rev.encounter);
+    this.playerEl.classList.toggle("panel-hidden", !rev.player);
+    this.inventoryEl.classList.toggle("panel-hidden", !rev.inventory);
+    this.logEl.classList.toggle("panel-hidden", !rev.log);
+  }
+
   private renderAll(): void {
+    this.syncPanelVisibility();
     this.playerPanel.render();
     this.combatPanel.render();
     this.inventoryPanel.render();
@@ -112,6 +148,10 @@ export class GameApp {
   }
 
   private renderUtilityBar(): void {
+    const key = `${this.lastSavedLabel}|${this.engine.settings.autosave}`;
+    if (key === this.lastUtilityKey) return;
+    this.lastUtilityKey = key;
+
     this.utilityBar.innerHTML = "";
 
     const left = document.createElement("div");
@@ -148,6 +188,30 @@ export class GameApp {
 
     left.append(saveBtn, loadBtn, status);
 
+    // Quick Chapter 0 (Tutorial) / Chapter 1 (Sandbox) dev switcher
+    const center = document.createElement("div");
+    center.className = "utility-group";
+
+    const ch0Btn = document.createElement("button");
+    ch0Btn.className = "util-btn";
+    ch0Btn.textContent = "Ch.0 Tutorial";
+    ch0Btn.addEventListener("click", () => {
+      this.engine.hardReset();
+      this.lastSavedLabel = "ch.0";
+      this.renderAll();
+    });
+
+    const ch1Btn = document.createElement("button");
+    ch1Btn.className = "util-btn";
+    ch1Btn.textContent = "Ch.1 Sandbox";
+    ch1Btn.addEventListener("click", () => {
+      this.engine.enterChapter1Sandbox();
+      this.lastSavedLabel = "ch.1";
+      this.renderAll();
+    });
+
+    center.append(ch0Btn, ch1Btn);
+
     const right = document.createElement("div");
     right.className = "utility-group";
 
@@ -178,7 +242,7 @@ export class GameApp {
     });
 
     right.append(autoLabel, ver, delBtn);
-    this.utilityBar.append(left, right);
+    this.utilityBar.append(left, center, right);
   }
 }
 

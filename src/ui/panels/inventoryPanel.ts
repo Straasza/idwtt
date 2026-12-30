@@ -10,6 +10,7 @@ export class InventoryPanel {
   private filter: FilterTab = "all";
   private sortMode: SortMode = "name";
   private sortAsc = true;
+  private lastRenderKey = "";
 
   constructor(
     private readonly root: HTMLElement,
@@ -17,7 +18,20 @@ export class InventoryPanel {
     private readonly tooltip: TooltipController,
   ) {}
 
+  private computeRenderKey(): string {
+    const p = this.engine.player;
+    const eqSig = Object.values(p.equipment).join(",");
+    const itemsSig = this.engine.inventory
+      .map((i) => `${i.uid}:${i.itemId}:${i.amount}:${i.durability?.toFixed(1) ?? ""}`)
+      .join("|");
+    return `${this.filter}|${this.sortMode}|${this.sortAsc}|${p.wealth}|${eqSig}|${itemsSig}`;
+  }
+
   render(): void {
+    const key = this.computeRenderKey();
+    if (key === this.lastRenderKey) return;
+    this.lastRenderKey = key;
+
     this.root.innerHTML = "";
 
     // Filter tabs (ALL / WPN / EQP / USE / OTHER)
@@ -84,11 +98,13 @@ export class InventoryPanel {
       delBtn.title = "Discard";
       delBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        this.engine.removeItem(inst.uid, 1);
+        this.tooltip.hide();
+        this.engine.discardItem(inst.uid, 1);
       });
       right.appendChild(delBtn);
 
       row.addEventListener("click", () => {
+        this.tooltip.hide();
         this.engine.useItem(inst.uid);
       });
 

@@ -52,7 +52,17 @@ Reference touchstones to revisit as we flesh out mechanics, pacing, UI, and worl
 
 ---
 
-## 6. Pokémon Mainline Games
+## 6. Ink Remnant (`https://not-a-hat.itch.io/ink-remnant`)
+- **Why it's here:** Primary inspiration for **story-driven unfolding structure**, branching dialogue, and finite-vs-loopable task pacing.
+- **Elements to mull over:**
+  - **Unified `Task` (`repeats: true` vs `false`):** Loopable gathering/practice/automation tickers alongside finite story beats, upgrades, inspections, and unlocks that cleanly disappear once completed.
+  - **Branching dialogue without plot amnesia:** One-off intro scenes swap cleanly into ongoing topic hubs (`~ Mid` -> `=> Mid`) with state-gated branches (`[if ...]`), plus `Re-Read` lore notes in the Journal.
+  - **Journal Hints as signposting:** Dynamic hint entries appear and vanish automatically based on progression state—keeping players oriented without a bloated MMO quest log.
+- **Trap to avoid:** Authoring-scope bloat (700+ bespoke files) when combined with Proto23's combat/loot depth—keep early chapters tightly scoped.
+
+---
+
+## 7. Pokémon Mainline Games
 - **Why it's here:** Surprisingly strong lessons for pacing, combat readability, and "I'd rather fight than drill" RPG progression.
 - **Elements to mull over:**
   - **Type / elemental matchup clarity:** Clean, memorable rock-paper-scissors combat advantages that reward swapping tactics/techniques instead of pure stat-checking.

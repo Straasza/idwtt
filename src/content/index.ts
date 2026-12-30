@@ -18,10 +18,29 @@ export function createGameContent(): ContentPack {
   return {
     gameTitle: "I Don't Want to Train!",
     rules: createDefaultRules({
-      startSceneId: "bedroom",
+      enableClock: false,
+      startSceneId: "stewards_courtyard",
       respawnSceneId: "bedroom",
       startTitleId: "reluctant_sleeper",
       startWeatherId: "clear",
+      initialRevealedPanels: {
+        encounter: false,
+        player: false,
+        inventory: false,
+        log: false,
+      },
+      initialUnlockedSlots: {
+        weapon: true,
+        shield: false,
+        head: false,
+        body: false,
+        leftArm: false,
+        rightArm: false,
+        legs: false,
+        accessory1: false,
+        accessory2: false,
+        accessory3: false,
+      },
     }),
     weather: new Registry(WEATHER_DEFS),
     titles: new Registry(TITLE_DEFS),
@@ -33,9 +52,62 @@ export function createGameContent(): ContentPack {
     scenes: new Registry(SCENE_DEFS),
     quests: new Registry(QUEST_DEFS),
     actions: new Registry(ACTION_DEFS),
-    startingItems: [
-      { itemId: "stale_cracker", amount: 3 },
-    ],
+    startingItems: [],
     startingActions: [],
+    setup: (ctx, events) => {
+      const sendToThwack = () => {
+        ctx.setFlag("ch0_defiance_pending", false);
+        ctx.cancelTask();
+        ctx.closeDialogue();
+        ctx.moveToScene("ch0_thwack");
+      };
+
+      events.on("itemDiscarded", ({ itemId }) => {
+        if (itemId !== "broomstick") return;
+        const inCh0 =
+          ctx.currentSceneId === "stewards_courtyard" ||
+          ctx.currentSceneId === "servant_quarters";
+        if (!inCh0 || ctx.getFlag("ch0_stage", 0) < 3) return;
+        if (ctx.hasItem("broomstick", 1)) return;
+
+        const tossedCount = ctx.getFlag("ch0_broom_tossed", 0);
+        if (tossedCount === 0) {
+          ctx.setFlag("ch0_broom_tossed", 1);
+          ctx.setFlag("ch0_defiance_pending", true);
+          ctx.cancelTask();
+          ctx.openDialogue(
+            "Senior Servant Mu",
+            "...throwing the broomstick away? Are you defying sect orders?",
+            false,
+            undefined,
+            {
+              choices: [
+                {
+                  id: "defy_yes",
+                  label: "YES",
+                  tone: "danger",
+                  action: () => sendToThwack(),
+                },
+                {
+                  id: "defy_no",
+                  label: "NO",
+                  action: (c) => {
+                    c.setFlag("ch0_defiance_pending", false);
+                    c.giveItem("broomstick", 1);
+                    c.openDialogue(
+                      "Senior Servant Mu",
+                      "Then hold onto it properly.",
+                      c.getFlag("ch0_stage", 0) >= 7,
+                    );
+                  },
+                },
+              ],
+            },
+          );
+        } else {
+          sendToThwack();
+        }
+      });
+    },
   };
 }

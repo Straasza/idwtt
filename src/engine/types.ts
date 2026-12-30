@@ -146,6 +146,42 @@ export interface StatGrowthPotential {
   int: number;
 }
 
+export interface RevealedPanels {
+  encounter: boolean;
+  player: boolean;
+  inventory: boolean;
+  log: boolean;
+}
+
+export interface DialogueLine {
+  text: string;
+  kind: "speech" | "narration";
+}
+
+export interface DialogueOption {
+  id: string;
+  label: string;
+  tone?: "default" | "danger";
+  action: (ctx: EngineContext) => void;
+}
+
+export interface ActiveDialogue {
+  speaker: string;
+  lines: DialogueLine[];
+  canEnd: boolean;
+  choices?: DialogueOption[];
+}
+
+export interface ActiveTask {
+  sceneId: string;
+  choiceId: string;
+  label: string;
+  durationMs: number;
+  elapsedMs: number;
+  repeatable: boolean;
+  paused: boolean;
+}
+
 export interface PlayerState {
   name: string;
   titleId: string;
@@ -155,6 +191,7 @@ export interface PlayerState {
   expToNext: number;
   hp: number;
   energy: number;
+  boredom: number;
   alive: boolean;
   wealth: number;
   karma: number;
@@ -165,6 +202,7 @@ export interface PlayerState {
   derived: DerivedStats;
   equipment: Record<EquipSlot, string | null>;
   unlockedSlots: Record<EquipSlot, boolean>;
+  revealedPanels: RevealedPanels;
   flags: Record<string, boolean | number | string>;
   statsCounters: PlayerCounters;
 }
@@ -261,7 +299,6 @@ export interface SkillHookRegistration {
 export interface SkillDef {
   id: string;
   name: string;
-  fullName?: string;
   category: string;
   description: string;
   effectSummary: (level: number) => string;
@@ -381,6 +418,10 @@ export interface SceneChoice {
   label: string | ((ctx: EngineContext) => string);
   description?: string;
   tone?: "default" | "combat" | "rest" | "dialogue" | "quest" | "danger";
+  /** Optional timed task duration in seconds (0 or omitted = instant action). */
+  durationSec?: number;
+  /** When true on a timed task, repeats automatically until stopped or unavailable. */
+  repeatable?: boolean;
   visible?: (ctx: EngineContext) => boolean;
   enabled?: (ctx: EngineContext) => boolean;
   disabledReason?: string | ((ctx: EngineContext) => string);
@@ -389,7 +430,10 @@ export interface SceneChoice {
 
 export interface SceneDef {
   id: string;
-  locationName: string;
+  /** Parent area containing this location (shown in Top-Center). */
+  areaName: string | ((ctx: EngineContext) => string);
+  /** Specific location inside the area (shown in Bottom-Center). */
+  locationName: string | ((ctx: EngineContext) => string);
   isIndoors: boolean;
   isDark?: boolean;
   description: string | ((ctx: EngineContext) => string);
@@ -466,6 +510,14 @@ export interface TimeState {
   weatherRemainingMinutes: number;
 }
 
+export type PageBgPreset =
+  | "dusty-slate"
+  | "mist"
+  | "warm-stone"
+  | "soft-paper"
+  | "jade-mist"
+  | "deep-teal";
+
 export interface GameSettings {
   ticksPerSecond: number;
   timescaleMinutesPerTick: number;
@@ -474,6 +526,7 @@ export interface GameSettings {
   freezeLog: boolean;
   muteCombatLog: boolean;
   layoutPreset: "classic" | "stats-right";
+  pageBg: PageBgPreset;
   autosave: boolean;
   revealAllTabs: boolean;
 }
@@ -507,11 +560,13 @@ export interface GameEvents {
   skillLeveledUp: { skillId: string; level: number };
   skillMilestoneUnlocked: { skillId: string; level: number; description: string };
   itemAdded: { itemId: string; amount: number };
+  itemDiscarded: { itemId: string; amount: number };
   itemUsed: { itemId: string; category: ItemCategory };
   itemEquipped: { itemId: string; slot: EquipSlot };
   sceneEntered: { sceneId: string; fromSceneId: string | null };
   questStarted: { questId: string };
   questCompleted: { questId: string };
+  taskCompleted: { sceneId: string; choiceId: string };
   energyEmptyTick: { sceneId: string };
   stateChanged: { reason: string };
   log: LogEntry;
@@ -522,11 +577,19 @@ export interface GameEvents {
  * Changing any game balance curve only requires editing rules config.
  */
 export interface EngineRules {
+  /** When false, calendar/season/weather progression and clock UI are disabled while silent ticks continue. */
+  enableClock: boolean;
+  /** When false, the Boredom meter is hidden/shelved. */
+  enableBoredom: boolean;
   startMinutes: number;
   startSceneId: string;
   respawnSceneId: string;
   startTitleId: string;
   startWeatherId: string;
+  /** Initial panel visibility (false = unfolds progressively via revealPanel). */
+  initialRevealedPanels: RevealedPanels;
+  /** Initial unlocked equipment slots. */
+  initialUnlockedSlots: Record<EquipSlot, boolean>;
   baseEnergyDrainPerTick: number;
   startingStats: BaseStats;
   startingGrowthPotential: StatGrowthPotential;
@@ -547,12 +610,14 @@ export interface SaveDataV1 {
     exp: number;
     hp: number;
     energy: number;
+    boredom?: number;
     wealth: number;
     karma: number;
     base: BaseStats;
     growthPotential: StatGrowthPotential;
     equipment: Record<EquipSlot, string | null>;
     unlockedSlots: Record<EquipSlot, boolean>;
+    revealedPanels?: RevealedPanels;
     flags: Record<string, boolean | number | string>;
     statsCounters: PlayerCounters;
   };
@@ -566,6 +631,7 @@ export interface SaveDataV1 {
   effects: ActiveEffect[];
   quests: Record<string, QuestState>;
   currentSceneId: string;
+  activeDialogue?: ActiveDialogue | null;
   unlockedActions: string[];
   activeActionId: string | null;
   settings: GameSettings;
@@ -578,12 +644,30 @@ export interface EngineContext {
   readonly player: PlayerState;
   readonly time: TimeState;
   readonly combat: CombatState;
+  readonly activeDialogue: ActiveDialogue | null;
+  readonly activeTask: ActiveTask | null;
   readonly settings: GameSettings;
   readonly currentSceneId: string;
   readonly inventory: readonly InventoryItemInstance[];
   readonly effects: readonly ActiveEffect[];
   readonly activeActionId: string | null;
   log(text: string, tone?: LogTone, isCombat?: boolean): void;
+  openDialogue(
+    speaker: string,
+    text: string,
+    canEnd?: boolean,
+    narration?: string,
+    options?: { appendIfSameSpeaker?: boolean; choices?: DialogueOption[] },
+  ): void;
+  closeDialogue(): void;
+  discardItem(uid: string, amount?: number): boolean;
+  isItemEquipped(itemId: string): boolean;
+  revealPanels(panels: Partial<RevealedPanels>): void;
+  addBoredom(amount: number): number;
+  reduceBoredom(amount: number): number;
+  triggerChoice(choiceId: string): boolean;
+  cancelTask(): void;
+  unlockEquipSlot(slot: EquipSlot): void;
   getSkill(skillId: string): SkillState | undefined;
   getSkillLevel(skillId: string): number;
   giveSkillXp(skillId: string, amount: number, applyMultiplier?: boolean): void;
@@ -604,12 +688,14 @@ export interface EngineContext {
   grantTitle(titleId: string): boolean;
   unlockAction(actionId: string): boolean;
   toggleAction(actionId: string): boolean;
-  moveToScene(sceneId: string): boolean;
+  moveToScene(sceneId: string, options?: { keepDialogue?: boolean }): boolean;
   enterArea(areaId: string): boolean;
   retreatFromCombat(): void;
-  startQuest(questId: string): boolean;
+  startQuest(questId: string, initialProgress?: Record<string, number>): boolean;
   getQuestState(questId: string): QuestState | undefined;
   setFlag(key: string, value: boolean | number | string): void;
-  getFlag<T extends boolean | number | string>(key: string, fallback: T): T;
+  getFlag(key: string, fallback: boolean): boolean;
+  getFlag(key: string, fallback: number): number;
+  getFlag(key: string, fallback: string): string;
   recalcStats(): void;
 }

@@ -4,13 +4,87 @@ import { escapeHtml, formatInt, formatStat, SLOT_LABELS } from "../format.ts";
 import type { TooltipController } from "../tooltip.ts";
 
 export class PlayerPanel {
+  private lastStructKey = "";
+  private hpFillEl: HTMLElement | null = null;
+  private hpLabelEl: HTMLElement | null = null;
+  private enFillEl: HTMLElement | null = null;
+  private enLabelEl: HTMLElement | null = null;
+  private boreFillEl: HTMLElement | null = null;
+  private boreLabelEl: HTMLElement | null = null;
+  private expFillEl: HTMLElement | null = null;
+  private expLabelEl: HTMLElement | null = null;
+
   constructor(
     private readonly root: HTMLElement,
     private readonly engine: GameEngine,
     private readonly tooltip: TooltipController,
   ) {}
 
+  private computeStructKey(): string {
+    const p = this.engine.player;
+    const d = p.derived;
+    const eqSig = Object.entries(p.equipment)
+      .map(([k, v]) => `${k}:${v ?? ""}:${p.unlockedSlots[k as keyof typeof p.unlockedSlots] ? 1 : 0}`)
+      .join(",");
+    const effSig = this.engine.effects.map((e) => `${e.effectId}:${e.remainingTicks}`).join(",");
+    const enemyId = this.engine.combat.enemy?.defId ?? "";
+    const expUnlocked = this.engine.getFlag("expUnlocked", false);
+    return [
+      p.name,
+      p.level,
+      p.titleId,
+      d.powerRank,
+      formatStat(d.str + d.weaponStr),
+      formatStat(d.agl + d.equipAgl),
+      formatStat(d.int + d.weaponInt),
+      formatStat(d.spd),
+      d.critChance.toFixed(3),
+      formatStat(d.luck),
+      eqSig,
+      effSig,
+      enemyId,
+      expUnlocked,
+      this.engine.content.rules.enableBoredom,
+    ].join("|");
+  }
+
+  private updateMetersInPlace(): void {
+    const p = this.engine.player;
+    const d = p.derived;
+    const hpPct = d.hpMax > 0 ? Math.max(0, Math.min(100, (p.hp / d.hpMax) * 100)) : 0;
+    const enPct = d.energyMax > 0 ? Math.max(0, Math.min(100, (p.energy / d.energyMax) * 100)) : 0;
+    const expPct = p.expToNext > 0 ? Math.max(0, Math.min(100, (p.exp / p.expToNext) * 100)) : 0;
+    const borePct = Math.max(0, Math.min(100, p.boredom));
+
+    if (this.hpFillEl && this.hpLabelEl) {
+      this.hpFillEl.style.width = `${hpPct.toFixed(1)}%`;
+      this.hpLabelEl.textContent = `hp: ${formatInt(p.hp)}/${formatInt(d.hpMax)}`;
+    }
+    if (this.enFillEl && this.enLabelEl) {
+      this.enFillEl.style.width = `${enPct.toFixed(1)}%`;
+      this.enLabelEl.textContent = `energy: ${formatInt(p.energy)}/${formatInt(d.energyMax)} eff: ${
+        Math.round(d.efficiency * 100)
+      }%`;
+    }
+    if (this.boreFillEl && this.boreLabelEl) {
+      this.boreFillEl.style.width = `${borePct.toFixed(1)}%`;
+      this.boreFillEl.className = borePct >= 80 ? "meter-fill boredom boredom-high" : "meter-fill boredom";
+      this.boreLabelEl.textContent = `boredom: ${Math.round(borePct)}%`;
+    }
+    if (this.expFillEl && this.expLabelEl && this.engine.getFlag("expUnlocked", false)) {
+      this.expFillEl.style.width = `${expPct.toFixed(1)}%`;
+      this.expLabelEl.textContent = `exp: ${formatInt(p.exp)}/${formatInt(p.expToNext)}`;
+    }
+  }
+
   render(): void {
+    const structKey = this.computeStructKey();
+    if (structKey === this.lastStructKey && this.hpFillEl) {
+      this.updateMetersInPlace();
+      return;
+    }
+    this.lastStructKey = structKey;
+
     const p = this.engine.player;
     const d = p.derived;
     const title = this.engine.content.titles.get(p.titleId);
@@ -18,6 +92,7 @@ export class PlayerPanel {
     const hpPct = d.hpMax > 0 ? Math.max(0, Math.min(100, (p.hp / d.hpMax) * 100)) : 0;
     const expPct = p.expToNext > 0 ? Math.max(0, Math.min(100, (p.exp / p.expToNext) * 100)) : 0;
     const enPct = d.energyMax > 0 ? Math.max(0, Math.min(100, (p.energy / d.energyMax) * 100)) : 0;
+    const borePct = Math.max(0, Math.min(100, p.boredom));
 
     this.root.innerHTML = "";
 
@@ -48,19 +123,12 @@ export class PlayerPanel {
     meterStack.className = "meter-stack";
 
     const hpBar = this.makeMeter("hp", hpPct, `hp: ${formatInt(p.hp)}/${formatInt(d.hpMax)}`);
+    this.hpFillEl = hpBar.querySelector(".meter-fill");
+    this.hpLabelEl = hpBar.querySelector(".meter-label");
     this.tooltip.attach(hpBar, () => ({
       title: "Health",
       body: "Physical health points.",
       footer: `Growth potential: ${Math.round(p.growthPotential.hp * 100)}%`,
-    }));
-
-    const expBar = this.makeMeter("exp", expPct, `exp: ${formatInt(p.exp)}/${formatInt(p.expToNext)}`);
-    this.tooltip.attach(expBar, () => ({
-      title: "Experience",
-      body: "Progress toward next level.",
-      footer: `EXP gain: ${Math.round(d.expGainMult * 100)}% | Current: ${
-        Math.round(d.expGainMult * (0.4 + d.efficiency * 0.6) * 100)
-      }%`,
     }));
 
     const enBar = this.makeMeter(
@@ -68,13 +136,51 @@ export class PlayerPanel {
       enPct,
       `energy: ${formatInt(p.energy)}/${formatInt(d.energyMax)} eff: ${Math.round(d.efficiency * 100)}%`,
     );
+    this.enFillEl = enBar.querySelector(".meter-fill");
+    this.enLabelEl = enBar.querySelector(".meter-label");
     this.tooltip.attach(enBar, () => ({
       title: "Energy",
       body: "Governs action and combat efficiency.",
       footer: `Drain: ${d.energyDrainPerTick.toFixed(2)}/tick`,
     }));
 
-    meterStack.append(hpBar, expBar, enBar);
+    meterStack.append(hpBar, enBar);
+
+    this.boreFillEl = null;
+    this.boreLabelEl = null;
+    if (this.engine.content.rules.enableBoredom) {
+      const boreBar = this.makeMeter(
+        borePct >= 80 ? "boredom boredom-high" : "boredom",
+        borePct,
+        `boredom: ${Math.round(borePct)}%`,
+      );
+      this.boreFillEl = boreBar.querySelector(".meter-fill");
+      this.boreLabelEl = boreBar.querySelector(".meter-label");
+      this.tooltip.attach(boreBar, () => ({
+        title: "Boredom",
+        body: "Builds up during repetitive chores and drills.",
+        footer: borePct <= 25 ? "Fresh" : borePct <= 50 ? "Neutral" : "Restless",
+      }));
+      meterStack.append(boreBar);
+    }
+
+    const expUnlocked = this.engine.getFlag("expUnlocked", false);
+    const expBar = expUnlocked
+      ? this.makeMeter("exp", expPct, `exp: ${formatInt(p.exp)}/${formatInt(p.expToNext)}`)
+      : this.makeMeter("exp", 0, "???: -/-");
+    this.expFillEl = expBar.querySelector(".meter-fill");
+    this.expLabelEl = expBar.querySelector(".meter-label");
+    if (expUnlocked) {
+      this.tooltip.attach(expBar, () => ({
+        title: "Experience",
+        body: "Progress toward next level.",
+        footer: `EXP gain: ${Math.round(d.expGainMult * 100)}% | Current: ${
+          Math.round(d.expGainMult * (0.4 + d.efficiency * 0.6) * 100)
+        }%`,
+      }));
+    }
+
+    meterStack.append(expBar);
     this.root.appendChild(meterStack);
 
     // Power rank
@@ -167,7 +273,7 @@ export class PlayerPanel {
     this.root.appendChild(effBar);
   }
 
-  private makeMeter(kind: "hp" | "exp" | "energy", pct: number, label: string): HTMLElement {
+  private makeMeter(kind: string, pct: number, label: string): HTMLElement {
     const wrap = document.createElement("div");
     wrap.className = "meter";
     wrap.innerHTML =

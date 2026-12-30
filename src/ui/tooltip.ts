@@ -11,15 +11,23 @@ export interface TooltipData {
  */
 export class TooltipController {
   private readonly el: HTMLElement;
+  private anchor: HTMLElement | null = null;
 
   constructor(el: HTMLElement) {
     this.el = el;
+    // Auto-hide if the hovered element was removed from DOM (e.g. deleted inventory item).
+    globalThis.addEventListener("pointermove", () => {
+      if (this.anchor && !this.anchor.isConnected) {
+        this.hide();
+      }
+    });
   }
 
   attach(target: HTMLElement, getData: () => TooltipData | null): void {
     target.addEventListener("mouseenter", (ev) => {
       const data = getData();
       if (!data) return;
+      this.anchor = target;
       this.show(data, ev.clientX, ev.clientY);
     });
     target.addEventListener("mousemove", (ev) => {
@@ -42,6 +50,7 @@ export class TooltipController {
   }
 
   hide(): void {
+    this.anchor = null;
     this.el.classList.add("hidden");
   }
 

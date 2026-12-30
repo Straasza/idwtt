@@ -38,12 +38,32 @@ export const LUNAR_PHASES: ReadonlyArray<{ symbol: string; name: string }> = [
  */
 export function createDefaultRules(overrides: Partial<EngineRules> = {}): EngineRules {
   return {
+    enableClock: true,
+    enableBoredom: false,
     // Year 652, Spring, morning — identical epoch feel to Proto23
     startMinutes: 338_144_100,
     startSceneId: "bedroom",
     respawnSceneId: "bedroom",
     startTitleId: "reluctant_sleeper",
     startWeatherId: "clear",
+    initialRevealedPanels: {
+      encounter: true,
+      player: true,
+      inventory: true,
+      log: true,
+    },
+    initialUnlockedSlots: {
+      weapon: true,
+      shield: true,
+      head: true,
+      body: true,
+      leftArm: true,
+      rightArm: true,
+      legs: true,
+      accessory1: true,
+      accessory2: false,
+      accessory3: false,
+    },
     baseEnergyDrainPerTick: 0.1,
     startingStats: {
       str: 1,

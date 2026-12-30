@@ -10,9 +10,9 @@ export const SKILL_DEFS: SkillDef[] = [
   {
     id: "slacking",
     name: "Slacking",
-    fullName: "Art of Slacking",
     category: "Lifestyle",
     description: "Gained passively whenever you avoid combat and linger peacefully.",
+    unlockAtLevel: 0,
     effectSummary: (lvl) =>
       `Energy efficiency +${(lvl * 1.5).toFixed(1)}%, Energy drain -${Math.min(40, lvl * 2)}%`,
     getModifiers: (lvl) => [
@@ -35,14 +35,13 @@ export const SKILL_DEFS: SkillDef[] = [
     hooks: [
       {
         event: "idleTick",
-        xp: () => 2.5,
+        xp: () => 1,
       },
     ],
   },
   {
     id: "reluctant_brawling",
     name: "Brawling",
-    fullName: "Reluctant Brawling",
     category: "Combat",
     description: "Gained whenever you swing at an enemy just to get the fight over with.",
     effectSummary: (lvl) => `STR +${(lvl * 3).toFixed(0)}%, Unarmed power +${(lvl * 0.5).toFixed(1)}`,
@@ -77,7 +76,6 @@ export const SKILL_DEFS: SkillDef[] = [
   {
     id: "ducking_chores",
     name: "Evasion",
-    fullName: "Ducking Trouble",
     category: "Combat",
     description: "Years of dodging lectures translate surprisingly well to dodging punches.",
     effectSummary: (lvl) => `AGL +${(lvl * 2).toFixed(0)}%, Extra dodge +${(lvl * 0.8).toFixed(1)}%`,
@@ -105,7 +103,6 @@ export const SKILL_DEFS: SkillDef[] = [
   {
     id: "snacking",
     name: "Snacking",
-    fullName: "Tactical Snacking",
     category: "Lifestyle",
     description: "Gained every time you eat consumables. Fuels bigger reserves.",
     effectSummary: (lvl) => `Max Energy +${lvl * 15}, Max HP +${lvl * 4}`,
@@ -133,7 +130,6 @@ export const SKILL_DEFS: SkillDef[] = [
   {
     id: "empty_stomach",
     name: "Fasting",
-    fullName: "Stubborn Fasting",
     category: "Survival",
     description: "Gained when operating at 0 energy. Softens the low-energy efficiency penalty.",
     effectSummary: (lvl) => `Minimum energy efficiency floor +${Math.min(60, lvl * 3)}%`,

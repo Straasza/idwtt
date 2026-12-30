@@ -1,7 +1,10 @@
+import type { EventBus } from "./events.ts";
 import type {
   AreaDef,
   EnemyDef,
+  EngineContext,
   EngineRules,
+  GameEvents,
   ItemDef,
   QuestDef,
   SceneDef,
@@ -75,4 +78,6 @@ export interface ContentPack {
   actions: Registry<ToggleActionDef>;
   startingItems?: Array<{ itemId: string; amount: number }>;
   startingActions?: string[];
+  /** Optional content-level event bindings (e.g. reactive story triggers). */
+  setup?: (ctx: EngineContext, events: EventBus<GameEvents>) => void;
 }

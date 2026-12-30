@@ -11,7 +11,8 @@ All colors must come from the indexed Xianxia palette below. Do **not** introduc
 
 | Token | Hex | Role |
 |---|---|---|
-| `--ink-teal` | `#233e4c` | Page backdrop canvas behind all windows |
+| `--page-bg` | `#4d5d66` | Default Dusty Slate page backdrop (user-switchable in Settings: Dusty Slate, Pale Mist, Warm Stone, Soft Paper, Jade Mist, Deep Teal) |
+| `--ink-teal` | `#233e4c` | Panel headers, tab bars, and inventory filter bars (pairs cleanly with Cinnabar active tabs) |
 | `--ink` | `#191924` | Primary calligraphy ink text, bar troughs, tooltip background |
 | `--parchment` | `#f5ebd7` | Primary window surface (World, Stats, Inventory, Message Log chronicle) |
 | `--parchment-aged` | `#d7c8b0` | Secondary surface, item slots, alternating stripes, utility strip |
@@ -45,7 +46,7 @@ All colors must come from the indexed Xianxia palette below. Do **not** introduc
 ## 3. Information Density & Interaction Idioms
 
 Favor scannable 1-line strips over tall "SaaS cards" with inline buttons:
-- **Skills:** 1-line 3-column table strip (`Name  lvl: 3 | exp: 12/50 | [stepped gold bar]`). Full descriptions and next milestone perks live strictly in the hover tooltip.
+- **Skills:** 1-line 3-column table strip (`Name  lvl: 3 | exp: 12/50 | [stepped gold bar]`). Each skill has **one canonical name** everywhere (log, skill strip, tooltips, perks)—flavor belongs in `description`, never a second alternate name. Full descriptions and next milestone perks live strictly in the hover tooltip.
 - **Inventory:** 1-line color-coded rows (category encoded by ink color). Clicking the row directly uses or equips it. Equipped gear shows a tight hard-edged `E` tag; discard `x` appears on hover (with a touch-friendly fallback when we port to mobile).
 - **Choices & Actions:** Compact horizontal strips separated by 1px hairline dividers, using typographic direction markers (`=>`, `<=`) instead of icons.
 - **Tooltips:** High-contrast `#191924` ink box framed in walnut and gold, carrying all stat breakdowns, durability, flavor text, and perk previews so primary panels stay clean.
@@ -68,8 +69,10 @@ Favor scannable 1-line strips over tall "SaaS cards" with inline buttons:
 
 ---
 
-## 6. Desktop-First, Mobile-Ready Architecture
+## 6. Panel Roles & Desktop-First Architecture
 
+- **Top-Center (Active Encounter):** Shared slot for **Combat** (Cinnabar `#8c2a37` plaque) and **NPC Dialogue** (Deep Jade `#3d757a` plaque); blank when idle. Keeps Bottom-Center, Inventory, and Stats visible during conversations.
+- **Bottom-Center (World & Tabs):** Current location, activities/tasks, and progressive tabs (`world / skills / actions / journal / settings`).
 - Design density and panel proportions for desktop first, anchored via CSS Grid named areas (`classic` and `stats-right` presets in `style.css`).
 - Preserve clean responsive stacking below `980px` and ensure core actions never require hover alone (clicking a row acts; hover-only affordances like tooltips/discard can gain touch-friendly equivalents in a dedicated mobile pass).
 

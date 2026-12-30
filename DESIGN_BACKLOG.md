@@ -5,7 +5,25 @@ Nothing here is locked in code yet—items move into `src/engine/` and `src/cont
 
 ---
 
-## 1. Core Mechanic: Boredom Bar (Novelty / Anti-Rote Training)
+## 1. Core Architecture & Pacing Decisions
+
+### Clock & Simulation Loop
+- **Clock disabled for now (`rules.enableClock = false`):** Hide calendar/season/weather/moon UI and pause calendar advancement. Silent 1-tick simulation loop remains active for combat rounds, energy decay, status effects, timed tasks, and skill progression.
+- *(Revisit later for Tournament Hall scheduling: either re-enable a lightweight day counter or trigger tournaments via progression milestones/cooldowns.)*
+
+### Top-Center "Active Encounter" Panel (Combat OR Dialogue)
+- Top-Center serves as the **Active Encounter** panel—blank when idle, displaying **Combat** (Cinnabar `#8c2a37` plaque) *or* **NPC Dialogue** (Deep Jade `#3d757a` plaque), never both simultaneously.
+- Bottom-Center stays unobstructed for current **Location**, activity choices (`Talk to <NPC>`, tasks, rest, shop, fight), and tabs (`world / skills / actions / journal / settings`).
+- Keep dialogue beats concise (1–3 sentences + 2–4 choices) to fit cleanly in the `~300px` top-center budget; leaving the location or entering combat auto-closes non-locked dialogue.
+
+### Unified Task Model (Ink Remnant-Inspired: Loopable vs. Finite)
+- **Finite tasks (`repeatable: false`):** Story beats, inspections, sect wing unlocks, one-off lessons, bribing Old Servant Zhou, named duels. Auto-vanish when completed; generate **zero boredom** (or drain boredom).
+- **Loopable tasks (`repeatable: true`):** Straw-dummy drills, meditation, chores, gathering, grinding easy mobs. Build Boredom over repetition; eventually paired with automation/tickers or `Autopilot` skills.
+- **Concurrency rule:** One active foreground focus at a time (either a timed sect task *or* combat; switching cancels/pauses the other).
+
+---
+
+## 2. Core Mechanic: Boredom Bar *(Currently Shelved)*
 
 ### Core Concept
 - Every repeated action/encounter starts with **0 boredom gain**, then gradually ramps up boredom the more repetitively the player performs it.
@@ -35,7 +53,13 @@ Nothing here is locked in code yet—items move into `src/engine/` and `src/cont
 
 ---
 
-## 2. Chapter 1: Within the Sect (`Mortal -> Qi Sensing -> Qi Gathering`)
+## 3. Story Structure & World Areas
+
+### Chapter 0: Servant Prologue *(To Storyboard Next)*
+- Player begins as a servant before entering/advancing into the outer sect.
+- *(Details, intro beats, NPCs, and transition into Chapter 1 to be fleshed out next.)*
+
+### Chapter 1: Within the Sect (`Mortal -> Qi Sensing -> Qi Gathering`)
 
 ### Narrative Arc
 - Near the start, the player is railroaded into **Lecture Hall -> Cultivation Lessons** and learns they have **poor talent for conventional cultivation / meditation** (slow gains, fast boredom).
@@ -79,7 +103,7 @@ Nothing here is locked in code yet—items move into `src/engine/` and `src/cont
 
 ---
 
-## 3. Economy & Currencies
+## 4. Economy & Currencies
 
 - **Mortal Currency:** Copper / Silver / Gold (`100 copper = 1 silver`, `100 silver = 1 gold`) — already modeled in `player.wealth`. Used in Mortal Market, hiring tutors, cheap items like Plum Wine.
 - **Spirit Stones:** Cultivator-grade currency (`player.spiritStones` or generic `currencies: Record<CurrencyId, number>` map in `PlayerState`!). Used for cultivation pills, higher-tier gear, Spirit Pavilion exchanges, and breakthroughs.
@@ -88,27 +112,31 @@ Nothing here is locked in code yet—items move into `src/engine/` and `src/cont
 
 ---
 
-## 4. Dialogue & Quest Architecture (Dialogue-Heavy & Skipper-Proof)
+## 5. Dialogue & Journal Architecture (Ink Remnant + Skipper-Proof)
 
-Unlike Proto23 (ephemeral click-through callbacks) and YAIR (flat `Textline` topic menus sharing the rolling combat log), *I Don't Want to Train!* will treat dialogue and quests as first-class systems that stay navigable even if a player skims or skips dialogue:
+Combining *Ink Remnant*'s branching dialogue and dynamic hints with skipper-proof signposting:
 
-- **First-class `DialogueGraph` engine primitive (separate from `SceneDef`):**
-  - Clean node graphs (`speaker`, `text`, `choices[]`, `onEnter`, optional `journalNote`, `once`) so multi-beat scenes, banter, and Lecture Hall railroading don't need YAIR-style `locks_lines` boilerplate.
-  - NPC root nodes double as topic hubs (including `"Remind me..."` options for active quests).
+- **First-class `DialogueDef` with `entry(ctx)` & state-gated choices:**
+  - Single NPC definition selects its entry node dynamically (`first_meeting` vs `hub` vs `special_event`), so NPCs never suffer plot amnesia on repeat visits.
+  - Timeless lore/reminder topics loop cleanly back to the NPC hub; one-off plot/purchase/unlock branches use `once` or `visible(ctx)` guards and vanish once resolved.
+  - Choices can optionally pair the spoken line with brief internal subtext (Ink Remnant style).
 - **Dedicated persistent `dialogueLog` buffer + Message Log filter:**
   - Dialogue lines print into both the main chronological Message Log *and* a dedicated `dialogueLog` ring buffer (~150 entries, persisted in `SaveDataV1`).
-  - Adding a `dialogue` filter toggle to the Message Log shows `dialogueLog` directly, so combat/loot ticks never evict NPC dialogue.
-- **Two-layer Quests / Journal panel:**
-  - *Always-visible skipper-proof top line:* Concrete next step + **location** + progress counter (e.g., `Bring Plum Wine to Old Servant Zhou (Living Quarters) - 0/1`).
-  - *Expandable Notes / Rumors drawer:* Automatically records key NPC quotes and Old Servant Zhou's tips without cluttering active quest rows.
+  - A `dialogue` filter toggle in the Message Log shows `dialogueLog` directly, so combat/loot ticks never evict NPC dialogue.
+- **Journal tab (`Active Threads / Hints` + `Re-Read Notes`):**
+  - *Skipper-proof active summary:* Concrete next step + **location** + progress counter (e.g., `Bring Plum Wine to Old Servant Zhou (Living Quarters) - 0/1`), plus Ink-Remnant-style dynamic **Hints** that auto-appear/vanish as prerequisites change (housing Old Servant Zhou's drunk hints cleanly).
+  - *Permanent `Re-Read` notes:* Important lore/mechanics learned in one-time scenes remain re-readable without re-triggering past plot scenes.
 - **Skipper-proof visual signposting:**
   - Color-highlight key nouns inside dialogue using the 15-color palette (locations in deep jade `#3d757a`, items/targets in cinnabar `#8c2a37`, NPCs/mechanics in bronze `#9e632f`).
   - Unobtrusive `[!]` (unread important dialogue / available quest) and `[?]` (ready for turn-in) markers on NPCs and sect locations.
 
 ---
 
-## 5. Pending UI & Infrastructure Queue
+## 6. Pending UI & Infrastructure Queue
 
 - [x] Lock in final font (`Kosugi`, Apache 2.0), remove temporary `fontTester.ts` + `assets/fonts/test/`.
-- [ ] Create `Straasza/idwtt` repo on GitHub, enable Pages (`Source: GitHub Actions`), and push `main` (workflow already added in `.github/workflows/deploy-pages.yml`).
+- [x] Create `Straasza/idwtt` repo on GitHub, enable Pages (`Source: GitHub Actions`), and deploy live to `https://straasza.github.io/idwtt/`.
+- [x] Disable clock mechanic & hide clock header (`enableClock: false`) while keeping silent ticks.
+- [ ] Storyboard Chapter 0 (Servant Prologue).
+- [ ] Build `DialogueDef` + Top-Center Encounter panel + `dialogueLog` filter + unified `Task` (`loopable`/`finite`).
 - [ ] Future UI flourishes (see `UI_PHILOSOPHY.md`): pixel corner ticks, custom 16×16 pixel sprites, touch-device tooltip drawer.

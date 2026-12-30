@@ -35,6 +35,7 @@ export class SkillSystem {
     this.states.clear();
     for (const def of this.skillRegistry.all()) {
       const xpToNext = this.xpRequired(def, 0);
+      const unlockThreshold = def.unlockAtLevel ?? 1;
       this.states.set(def.id, {
         id: def.id,
         totalXp: 0,
@@ -42,7 +43,7 @@ export class SkillSystem {
         currentXp: 0,
         xpToNext,
         xpMultiplier: 1,
-        unlocked: false,
+        unlocked: unlockThreshold <= 0,
         claimedMilestones: [],
       });
     }
@@ -144,14 +145,13 @@ export class SkillSystem {
       ctx.player.statsCounters.totalSkillLevels += levelsDelta;
 
       const unlockThreshold = def.unlockAtLevel ?? 1;
-      const displayName = def.fullName ?? def.name;
 
       if (!state.unlocked && state.level >= unlockThreshold) {
         state.unlocked = true;
-        ctx.log(`New Skill Unlocked: "${displayName}"`, "skill");
+        ctx.log(`New Skill Unlocked: "${def.name}"`, "skill");
         this.events.emit("skillUnlocked", { skillId: def.id });
       } else if (state.unlocked) {
-        ctx.log(`Skill '${displayName}' Leveled Up: ${state.level}`, "skill");
+        ctx.log(`Skill '${def.name}' Leveled Up: ${state.level}`, "skill");
       }
 
       this.events.emit("skillLeveledUp", { skillId: def.id, level: state.level });

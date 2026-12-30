@@ -10,8 +10,11 @@ import { StatsSystem } from "./stats.ts";
 import { formatCalendarTime, TimeSystem } from "./time.ts";
 import {
   ALL_EQUIP_SLOTS,
+  type ActiveDialogue,
   type ActiveEffect,
+  type ActiveTask,
   type CombatState,
+  type DialogueOption,
   type EngineContext,
   type EquipSlot,
   type GameEvents,
@@ -23,6 +26,7 @@ import {
   type PlayerCounters,
   type PlayerState,
   type QuestState,
+  type RevealedPanels,
   type SaveDataV1,
   type SkillState,
   type TimeState,
@@ -86,6 +90,7 @@ export function createDefaultSettings(): GameSettings {
     freezeLog: false,
     muteCombatLog: false,
     layoutPreset: "classic",
+    pageBg: "dusty-slate",
     autosave: true,
     revealAllTabs: false,
   };
@@ -113,8 +118,11 @@ export class GameEngine implements EngineContext {
   readonly logs: LogEntry[] = [];
   readonly unlockedActions = new Set<string>();
   activeActionId: string | null = null;
+  activeDialogue: ActiveDialogue | null = null;
+  activeTask: ActiveTask | null = null;
 
   private logSeq = 1;
+  private tickRemainderMs = 0;
 
   constructor(
     readonly content: ContentPack,
@@ -167,6 +175,7 @@ export class GameEngine implements EngineContext {
       expToNext: r.playerExpForNextLevel(1),
       hp: base.hpMax,
       energy: base.energyMax,
+      boredom: 0,
       alive: true,
       wealth: 0,
       karma: 0,
@@ -193,7 +202,8 @@ export class GameEngine implements EngineContext {
         unarmedPower: 0,
       },
       equipment: emptyEquipment(),
-      unlockedSlots: defaultUnlockedSlots(),
+      unlockedSlots: { ...r.initialUnlockedSlots },
+      revealedPanels: { ...r.initialRevealedPanels },
       flags: {},
       statsCounters: emptyCounters(),
     };
@@ -202,6 +212,7 @@ export class GameEngine implements EngineContext {
   private bindAllHooks(): void {
     this.skillSystem.bindHooks(this);
     this.sceneQuestSystem.bindQuestHooks(this);
+    this.content.setup?.(this, this.events);
   }
 
   private grantStartingBundle(): void {
@@ -235,10 +246,41 @@ export class GameEngine implements EngineContext {
     return this.effectSystem.active;
   }
 
-  /** Advance simulation by one game tick. */
+  /**
+   * High-frequency simulation step (e.g. 100ms in browser) that smoothly advances
+   * timed tasks while keeping full game ticks (combat/energy/skills) at 1/sec.
+   */
+  step(dtMs: number): void {
+    if (dtMs <= 0) return;
+    const taskResult = this.advanceTask(dtMs);
+    this.tickRemainderMs += dtMs;
+    let ticked = false;
+    while (this.tickRemainderMs >= 1000) {
+      this.tickRemainderMs -= 1000;
+      this.runOneSecondTick(false);
+      ticked = true;
+    }
+    if (!ticked) {
+      if (taskResult === "completed") {
+        this.events.emit("stateChanged", { reason: "taskLifecycle" });
+      } else if (taskResult === "progress") {
+        this.events.emit("stateChanged", { reason: "taskProgress" });
+      }
+    }
+  }
+
+  /** Advance simulation by one full 1-second game tick (deterministic for headless tests). */
   tick(): void {
+    this.advanceTask(1000);
+    this.runOneSecondTick(true);
+  }
+
+  private runOneSecondTick(fromDirectTick: boolean): void {
+    void fromDirectTick;
     this.player.statsCounters.ticks += 1;
-    this.timeSystem.advance(this.settings.timescaleMinutesPerTick);
+    if (this.content.rules.enableClock) {
+      this.timeSystem.advance(this.settings.timescaleMinutesPerTick);
+    }
 
     const scene = this.sceneQuestSystem.getCurrentScene();
     scene.onStayTick?.(this);
@@ -257,10 +299,11 @@ export class GameEngine implements EngineContext {
     // Status effect ticks.
     this.effectSystem.tick(this);
 
-    // Combat round OR idle tick.
+    // Combat round OR idle tick (actively running a timed task is not idle).
+    const isDoingTask = this.activeTask !== null && !this.activeTask.paused;
     if (this.combatSystem.state.active) {
       this.combatSystem.stepRound(this.player, this);
-    } else {
+    } else if (!isDoingTask) {
       this.events.emit("idleTick", { sceneId: scene.id });
     }
 
@@ -383,7 +426,24 @@ export class GameEngine implements EngineContext {
 
   removeItem(uidOrItemId: string, amount = 1): boolean {
     const ok = this.inventorySystem.remove(uidOrItemId, amount, this.player, this);
-    if (ok) this.events.emit("stateChanged", { reason: "inventory" });
+    if (ok) {
+      this.pauseTaskIfUnavailable();
+      this.events.emit("stateChanged", { reason: "inventory" });
+    }
+    return ok;
+  }
+
+  discardItem(uid: string, amount = 1): boolean {
+    const inst = this.inventorySystem.getByUid(uid);
+    if (!inst) return false;
+    const itemId = inst.itemId;
+    const removedAmt = Math.min(amount, inst.amount);
+    const ok = this.inventorySystem.remove(uid, amount, this.player, this);
+    if (ok) {
+      this.pauseTaskIfUnavailable();
+      this.events.emit("itemDiscarded", { itemId, amount: removedAmt });
+      this.events.emit("stateChanged", { reason: "inventory" });
+    }
     return ok;
   }
 
@@ -405,8 +465,19 @@ export class GameEngine implements EngineContext {
 
   unequipSlot(slot: EquipSlot): boolean {
     const ok = this.inventorySystem.unequip(slot, this.player, this);
-    if (ok) this.events.emit("stateChanged", { reason: "unequip" });
+    if (ok) {
+      this.pauseTaskIfUnavailable();
+      this.events.emit("stateChanged", { reason: "unequip" });
+    }
     return ok;
+  }
+
+  isItemEquipped(itemId: string): boolean {
+    for (const slot of ALL_EQUIP_SLOTS) {
+      const eq = this.inventorySystem.getEquipped(this.player, slot);
+      if (eq && eq.def.id === itemId) return true;
+    }
+    return false;
   }
 
   applyEffect(effectId: string, durationTicks: number, magnitude = 1): void {
@@ -495,9 +566,203 @@ export class GameEngine implements EngineContext {
     return true;
   }
 
-  moveToScene(sceneId: string): boolean {
+  openDialogue(
+    speaker: string,
+    text: string,
+    canEnd = true,
+    narration?: string,
+    options: { appendIfSameSpeaker?: boolean; choices?: DialogueOption[] } = {},
+  ): void {
     if (this.combat.active) {
       this.combatSystem.reset();
+    }
+    this.player.revealedPanels.encounter = true;
+
+    const newLines = [
+      { text, kind: "speech" as const },
+      ...(narration ? [{ text: narration, kind: "narration" as const }] : []),
+    ];
+
+    const shouldAppend =
+      (options.appendIfSameSpeaker ?? true) &&
+      this.activeDialogue !== null &&
+      this.activeDialogue.speaker === speaker;
+
+    if (shouldAppend && this.activeDialogue) {
+      this.activeDialogue.lines = [...this.activeDialogue.lines, ...newLines];
+      this.activeDialogue.canEnd = canEnd;
+      this.activeDialogue.choices = options.choices;
+    } else {
+      this.activeDialogue = {
+        speaker,
+        lines: newLines,
+        canEnd,
+        ...(options.choices ? { choices: options.choices } : {}),
+      };
+    }
+
+    this.log(`${speaker}: "${text}"`, "info");
+    this.events.emit("stateChanged", { reason: "dialogue" });
+  }
+
+  closeDialogue(): void {
+    if (!this.activeDialogue) return;
+    this.activeDialogue = null;
+    this.events.emit("stateChanged", { reason: "dialogue" });
+  }
+
+  revealPanels(panels: Partial<RevealedPanels>): void {
+    Object.assign(this.player.revealedPanels, panels);
+    this.events.emit("stateChanged", { reason: "reveal" });
+  }
+
+  addBoredom(amount: number): number {
+    if (amount <= 0) return 0;
+    const before = this.player.boredom;
+    this.player.boredom = Math.min(100, before + amount);
+    this.events.emit("stateChanged", { reason: "boredom" });
+    return this.player.boredom - before;
+  }
+
+  reduceBoredom(amount: number): number {
+    if (amount <= 0) return 0;
+    const before = this.player.boredom;
+    this.player.boredom = Math.max(0, before - amount);
+    this.events.emit("stateChanged", { reason: "boredom" });
+    return before - this.player.boredom;
+  }
+
+  unlockEquipSlot(slot: EquipSlot): void {
+    if (this.player.unlockedSlots[slot]) return;
+    this.player.unlockedSlots[slot] = true;
+    this.events.emit("stateChanged", { reason: "slot" });
+  }
+
+  triggerChoice(choiceId: string): boolean {
+    const scene = this.sceneQuestSystem.getCurrentScene();
+    const choice = scene.choices.find((c) => c.id === choiceId);
+    if (!choice) return false;
+    if (choice.visible && !choice.visible(this)) return false;
+
+    const isSameTask =
+      this.activeTask !== null &&
+      this.activeTask.sceneId === scene.id &&
+      this.activeTask.choiceId === choice.id;
+
+    // Clicking the currently active task toggles pause/resume (for both finite and repeatable tasks).
+    if (isSameTask && this.activeTask) {
+      if (!this.activeTask.paused) {
+        this.activeTask.paused = true;
+        this.events.emit("stateChanged", { reason: "taskLifecycle" });
+        return true;
+      }
+      if (choice.enabled && !choice.enabled(this)) return false;
+      this.activeTask.paused = false;
+      this.events.emit("stateChanged", { reason: "taskLifecycle" });
+      return true;
+    }
+
+    if (choice.enabled && !choice.enabled(this)) return false;
+
+    const durMs = Math.round((choice.durationSec ?? 0) * 1000);
+    if (durMs <= 0) {
+      this.activeTask = null;
+      choice.action(this);
+      this.events.emit("stateChanged", { reason: "choice" });
+      return true;
+    }
+
+    if (this.combat.active) {
+      this.combatSystem.reset();
+    }
+
+    const label = typeof choice.label === "function" ? choice.label(this) : choice.label;
+    this.activeTask = {
+      sceneId: scene.id,
+      choiceId: choice.id,
+      label,
+      durationMs: durMs,
+      elapsedMs: 0,
+      repeatable: Boolean(choice.repeatable),
+      paused: false,
+    };
+    this.events.emit("stateChanged", { reason: "taskLifecycle" });
+    return true;
+  }
+
+  cancelTask(): void {
+    if (!this.activeTask) return;
+    this.activeTask = null;
+    this.events.emit("stateChanged", { reason: "taskLifecycle" });
+  }
+
+  private pauseTaskIfUnavailable(): void {
+    const task = this.activeTask;
+    if (!task || task.paused) return;
+    const scene = this.sceneQuestSystem.getCurrentScene();
+    const choice = scene.choices.find((c) => c.id === task.choiceId);
+    if (!choice || (choice.enabled && !choice.enabled(this))) {
+      task.paused = true;
+    }
+  }
+
+  private advanceTask(dtMs: number): "none" | "progress" | "completed" {
+    const task = this.activeTask;
+    if (!task || task.paused) return "none";
+
+    if (task.sceneId !== this.currentSceneId) {
+      this.activeTask = null;
+      return "completed";
+    }
+
+    const scene = this.sceneQuestSystem.getCurrentScene();
+    const choice = scene.choices.find((c) => c.id === task.choiceId);
+    if (!choice || (choice.visible && !choice.visible(this))) {
+      this.activeTask = null;
+      return "completed";
+    }
+    if (choice.enabled && !choice.enabled(this)) {
+      task.paused = true;
+      return "completed";
+    }
+
+    task.elapsedMs += dtMs;
+    if (task.elapsedMs < task.durationMs) {
+      return "progress";
+    }
+
+    // Task completed!
+    const wasRepeatable = task.repeatable;
+    if (!wasRepeatable) {
+      this.activeTask = null;
+    } else {
+      task.elapsedMs = task.elapsedMs % task.durationMs;
+    }
+
+    choice.action(this);
+    this.events.emit("taskCompleted", { sceneId: task.sceneId, choiceId: task.choiceId });
+
+    // If repeatable, verify it's still valid after its action ran.
+    if (wasRepeatable && this.activeTask === task) {
+      const stillHere = this.currentSceneId === task.sceneId;
+      const stillVisible = !choice.visible || choice.visible(this);
+      const stillEnabled = !choice.enabled || choice.enabled(this);
+      if (!stillHere || !stillVisible) {
+        this.activeTask = null;
+      } else if (!stillEnabled) {
+        task.paused = true;
+      }
+    }
+    return "completed";
+  }
+
+  moveToScene(sceneId: string, options: { keepDialogue?: boolean } = {}): boolean {
+    if (this.combat.active) {
+      this.combatSystem.reset();
+    }
+    this.activeTask = null;
+    if (!options.keepDialogue) {
+      this.activeDialogue = null;
     }
     const ok = this.sceneQuestSystem.moveTo(sceneId, this);
     if (ok) this.events.emit("stateChanged", { reason: "scene" });
@@ -505,6 +770,9 @@ export class GameEngine implements EngineContext {
   }
 
   enterArea(areaId: string): boolean {
+    this.activeTask = null;
+    this.activeDialogue = null;
+    this.player.revealedPanels.encounter = true;
     const ok = this.combatSystem.enterArea(areaId, this);
     if (ok) this.events.emit("stateChanged", { reason: "combat" });
     return ok;
@@ -515,8 +783,8 @@ export class GameEngine implements EngineContext {
     this.events.emit("stateChanged", { reason: "combat" });
   }
 
-  startQuest(questId: string): boolean {
-    const ok = this.sceneQuestSystem.startQuest(questId, this);
+  startQuest(questId: string, initialProgress?: Record<string, number>): boolean {
+    const ok = this.sceneQuestSystem.startQuest(questId, this, initialProgress);
     if (ok) this.events.emit("stateChanged", { reason: "quest" });
     return ok;
   }
@@ -530,9 +798,15 @@ export class GameEngine implements EngineContext {
     this.events.emit("stateChanged", { reason: "flag" });
   }
 
-  getFlag<T extends boolean | number | string>(key: string, fallback: T): T {
+  getFlag(key: string, fallback: boolean): boolean;
+  getFlag(key: string, fallback: number): number;
+  getFlag(key: string, fallback: string): string;
+  getFlag(
+    key: string,
+    fallback: boolean | number | string,
+  ): boolean | number | string {
     const val = this.player.flags[key];
-    return (val !== undefined ? val : fallback) as T;
+    return val !== undefined ? val : fallback;
   }
 
   exportSave(): SaveDataV1 {
@@ -547,12 +821,14 @@ export class GameEngine implements EngineContext {
         exp: this.player.exp,
         hp: this.player.hp,
         energy: this.player.energy,
+        boredom: this.player.boredom,
         wealth: this.player.wealth,
         karma: this.player.karma,
         base: { ...this.player.base },
         growthPotential: { ...this.player.growthPotential },
         equipment: { ...this.player.equipment },
         unlockedSlots: { ...this.player.unlockedSlots },
+        revealedPanels: { ...this.player.revealedPanels },
         flags: { ...this.player.flags },
         statsCounters: {
           ...this.player.statsCounters,
@@ -569,6 +845,13 @@ export class GameEngine implements EngineContext {
       effects: this.effectSystem.active.map((e) => ({ ...e })),
       quests: this.sceneQuestSystem.exportQuests(),
       currentSceneId: this.currentSceneId,
+      activeDialogue: this.activeDialogue
+        ? {
+          speaker: this.activeDialogue.speaker,
+          canEnd: this.activeDialogue.canEnd,
+          lines: this.activeDialogue.lines.map((l) => ({ ...l })),
+        }
+        : null,
       unlockedActions: [...this.unlockedActions],
       activeActionId: this.activeActionId,
       settings: { ...this.settings },
@@ -577,6 +860,16 @@ export class GameEngine implements EngineContext {
 
   loadSave(data: SaveDataV1): void {
     this.combatSystem.reset();
+    this.activeTask = null;
+    if (data.activeDialogue && Array.isArray(data.activeDialogue.lines)) {
+      this.activeDialogue = {
+        speaker: data.activeDialogue.speaker,
+        canEnd: data.activeDialogue.canEnd,
+        lines: data.activeDialogue.lines.map((l) => ({ ...l })),
+      };
+    } else {
+      this.activeDialogue = null;
+    }
 
     Object.assign(this.player, {
       name: data.player.name || "You",
@@ -588,13 +881,17 @@ export class GameEngine implements EngineContext {
       exp: Math.max(0, data.player.exp),
       hp: Math.max(1, data.player.hp),
       energy: Math.max(0, data.player.energy),
+      boredom: Math.max(0, Math.min(100, data.player.boredom ?? 0)),
       wealth: Math.max(0, data.player.wealth),
       karma: data.player.karma ?? 0,
       alive: true,
       base: { ...data.player.base },
       growthPotential: { ...data.player.growthPotential },
       equipment: emptyEquipment(),
-      unlockedSlots: { ...defaultUnlockedSlots(), ...data.player.unlockedSlots },
+      unlockedSlots: { ...this.content.rules.initialUnlockedSlots, ...data.player.unlockedSlots },
+      revealedPanels: data.player.revealedPanels
+        ? { ...data.player.revealedPanels }
+        : { encounter: true, player: true, inventory: true, log: true },
       flags: { ...data.player.flags },
       statsCounters: {
         ...emptyCounters(),
@@ -645,6 +942,9 @@ export class GameEngine implements EngineContext {
     this.sceneQuestSystem.reset(this.content.rules.startSceneId);
     this.unlockedActions.clear();
     this.activeActionId = null;
+    this.activeDialogue = null;
+    this.activeTask = null;
+    this.tickRemainderMs = 0;
     this.logs.length = 0;
 
     const fresh = this.createFreshPlayer();
@@ -652,7 +952,26 @@ export class GameEngine implements EngineContext {
     this.timeSystem.load(this.content.rules.startMinutes, this.content.rules.startWeatherId, 600);
     this.grantStartingBundle();
     this.recalcStats();
-    this.log("Started a fresh run.", "system");
     this.events.emit("stateChanged", { reason: "reset" });
+  }
+
+  /**
+   * Jump directly into the Chapter 1 sandbox state (all panels visible, standard
+   * equipment slots unlocked, starter crackers, bedroom hub) for testing/recovery.
+   */
+  enterChapter1Sandbox(): void {
+    this.hardReset();
+    this.player.revealedPanels = {
+      encounter: true,
+      player: true,
+      inventory: true,
+      log: true,
+    };
+    this.player.unlockedSlots = defaultUnlockedSlots();
+    this.player.flags.expUnlocked = true;
+    this.giveItem("stale_cracker", 3);
+    this.moveToScene("bedroom");
+    this.recalcStats();
+    this.events.emit("stateChanged", { reason: "chapter1" });
   }
 }

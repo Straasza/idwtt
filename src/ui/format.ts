@@ -1,5 +1,14 @@
 import { ENEMY_RANK_LABELS } from "../engine/rules.ts";
-import type { EquipSlot } from "../engine/types.ts";
+import type { EquipSlot, PageBgPreset } from "../engine/types.ts";
+
+export const PAGE_BG_PRESETS: ReadonlyArray<{ id: PageBgPreset; label: string; hex: string }> = [
+  { id: "dusty-slate", label: "Dusty Slate", hex: "#4d5d66" },
+  { id: "mist", label: "Pale Mist", hex: "#cfd6d4" },
+  { id: "warm-stone", label: "Warm Stone", hex: "#c8bfa8" },
+  { id: "soft-paper", label: "Soft Paper", hex: "#dfd8cb" },
+  { id: "jade-mist", label: "Jade Mist", hex: "#8fa39c" },
+  { id: "deep-teal", label: "Deep Teal", hex: "#233e4c" },
+];
 
 export function formatInt(n: number): string {
   return Math.round(n).toLocaleString("en-US");

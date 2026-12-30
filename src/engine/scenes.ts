@@ -84,14 +84,19 @@ export class SceneQuestSystem {
     return true;
   }
 
-  startQuest(questId: string, ctx: EngineContext): boolean {
+  startQuest(
+    questId: string,
+    ctx: EngineContext,
+    initialProgress?: Record<string, number>,
+  ): boolean {
     const def = this.questRegistry.get(questId);
     if (!def) return false;
     if (this.quests.has(questId)) return false;
 
     const progress: Record<string, number> = {};
     for (const obj of def.objectives) {
-      progress[obj.id] = 0;
+      const initVal = initialProgress?.[obj.id] ?? 0;
+      progress[obj.id] = Math.max(0, Math.min(obj.target, initVal));
     }
 
     this.quests.set(questId, {
@@ -101,6 +106,7 @@ export class SceneQuestSystem {
     });
     ctx.log(`Quest Started: ${def.name}`, "quest");
     this.events.emit("questStarted", { questId });
+    this.checkQuestCompletion(def, this.quests.get(questId)!, ctx);
     return true;
   }
 
