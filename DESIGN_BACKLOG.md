@@ -18,8 +18,13 @@ Nothing here is locked in code yet—items move into `src/engine/` and `src/cont
 
 ### Unified Task Model (Ink Remnant-Inspired: Loopable vs. Finite)
 - **Finite tasks (`repeatable: false`):** Story beats, inspections, sect wing unlocks, one-off lessons, bribing Old Servant Zhou, named duels. Auto-vanish when completed; generate **zero boredom** (or drain boredom).
-- **Loopable tasks (`repeatable: true`):** Straw-dummy drills, meditation, chores, gathering, grinding easy mobs. Build Boredom over repetition; eventually paired with automation/tickers or `Autopilot` skills.
+- **Loopable tasks (`repeatable: true`):** Straw-dummy drills, meditation, chores, gathering, grinding easy mobs.
 - **Concurrency rule:** One active foreground focus at a time (either a timed sect task *or* combat; switching cancels/pauses the other).
+
+### Declarative Progression Graph, Requirements & "Trials"
+- Full working architecture draft in [STATE_GRAPH_DESIGN.md](STATE_GRAPH_DESIGN.md).
+- **Trials** (e.g., *Outer Disciple Application*, *Foundation Establishment Breakthrough*): deterministic non-RNG milestones with an absolute minimum completion `%` to pass (e.g. `50%`) and tiered outcomes at higher `%` (`cumulative` tiers like `50% / 70% / 90% / 100%` or `grade` tiers like `Flawed / Mortal / Earth / Heaven` permanent foundation buffs/debuffs).
+- **Auto-generated dev state-graph visualizer** built directly from `ContentPack` (never hand-maintained separately) plus cycle/reachability verification in `verifier.ts`.
 
 ---
 

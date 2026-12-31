@@ -1,4 +1,5 @@
 import { type ContentPack, Registry } from "../engine/registry.ts";
+import { req } from "../engine/requirements.ts";
 import { createDefaultRules } from "../engine/rules.ts";
 import { ACTION_DEFS } from "./actions.ts";
 import { EFFECT_DEFS } from "./effects.ts";
@@ -8,6 +9,7 @@ import { QUEST_DEFS } from "./quests.ts";
 import { SCENE_DEFS } from "./scenes.ts";
 import { SKILL_DEFS } from "./skills.ts";
 import { TITLE_DEFS } from "./titles.ts";
+import { TRIAL_DEFS } from "./trials.ts";
 import { WEATHER_DEFS } from "./weather.ts";
 
 /**
@@ -52,8 +54,35 @@ export function createGameContent(): ContentPack {
     scenes: new Registry(SCENE_DEFS),
     quests: new Registry(QUEST_DEFS),
     actions: new Registry(ACTION_DEFS),
+    trials: new Registry(TRIAL_DEFS),
     startingItems: [],
     startingActions: [],
+    graphHooks: [
+      {
+        fromKind: "item",
+        fromId: "broomstick",
+        toKind: "scene",
+        toId: "ch0_thwack",
+        label: "discard broomstick (YES / 2nd toss)",
+        dashed: true,
+      },
+      {
+        fromKind: "task",
+        fromId: "ch0_sweep_infinite",
+        toKind: "quest",
+        toId: "tidy_courtyard",
+        label: "progresses (+1/sweep)",
+        dashed: true,
+      },
+      {
+        fromKind: "area",
+        fromId: "courtyard_drill",
+        toKind: "quest",
+        toId: "prove_you_tried",
+        label: "defeat 2× Straw Dummy",
+        dashed: true,
+      },
+    ],
     setup: (ctx, events) => {
       const sendToThwack = () => {
         ctx.setFlag("ch0_defiance_pending", false);
@@ -67,7 +96,7 @@ export function createGameContent(): ContentPack {
         const inCh0 =
           ctx.currentSceneId === "stewards_courtyard" ||
           ctx.currentSceneId === "servant_quarters";
-        if (!inCh0 || ctx.getFlag("ch0_stage", 0) < 3) return;
+        if (!inCh0 || !ctx.evaluateRequirement(req.taskDone("ch0_follow_mu"))) return;
         if (ctx.hasItem("broomstick", 1)) return;
 
         const tossedCount = ctx.getFlag("ch0_broom_tossed", 0);
@@ -81,6 +110,7 @@ export function createGameContent(): ContentPack {
             false,
             undefined,
             {
+              dialogueId: "mu_defiance",
               choices: [
                 {
                   id: "defy_yes",
@@ -97,7 +127,9 @@ export function createGameContent(): ContentPack {
                     c.openDialogue(
                       "Senior Servant Mu",
                       "Then hold onto it properly.",
-                      c.getFlag("ch0_stage", 0) >= 7,
+                      c.evaluateRequirement(req.taskDone("ch0_follow_mu_room")),
+                      undefined,
+                      { dialogueId: "mu_defiance_return" },
                     );
                   },
                 },

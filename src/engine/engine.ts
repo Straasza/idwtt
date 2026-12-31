@@ -3,11 +3,18 @@ import { EffectSystem } from "./effects.ts";
 import { EventBus } from "./events.ts";
 import { InventorySystem } from "./inventory.ts";
 import type { ContentPack } from "./registry.ts";
+import {
+  evaluateRequirement as evalReq,
+  evaluateRequirementSpecs,
+  formatRequirementSpec,
+  type RequirementNameResolver,
+} from "./requirements.ts";
 import { Rng } from "./rng.ts";
 import { SceneQuestSystem } from "./scenes.ts";
 import { SkillSystem } from "./skills.ts";
 import { StatsSystem } from "./stats.ts";
 import { formatCalendarTime, TimeSystem } from "./time.ts";
+import { TrialSystem } from "./trials.ts";
 import {
   ALL_EQUIP_SLOTS,
   type ActiveDialogue,
@@ -26,10 +33,14 @@ import {
   type PlayerCounters,
   type PlayerState,
   type QuestState,
+  type Requirement,
   type RevealedPanels,
   type SaveDataV1,
+  type SceneChoice,
   type SkillState,
   type TimeState,
+  type TrialCompletionRecord,
+  type TrialEvaluation,
 } from "./types.ts";
 
 function emptyEquipment(): Record<EquipSlot, string | null> {
@@ -112,6 +123,7 @@ export class GameEngine implements EngineContext {
   readonly inventorySystem: InventorySystem;
   readonly combatSystem: CombatSystem;
   readonly sceneQuestSystem: SceneQuestSystem;
+  readonly trialSystem: TrialSystem;
 
   readonly player: PlayerState;
   readonly settings: GameSettings = createDefaultSettings();
@@ -156,6 +168,7 @@ export class GameEngine implements EngineContext {
       this.events,
       rules.startSceneId,
     );
+    this.trialSystem = new TrialSystem(content.trials, this.events);
 
     this.player = this.createFreshPlayer();
     this.bindAllHooks();
@@ -204,6 +217,9 @@ export class GameEngine implements EngineContext {
       equipment: emptyEquipment(),
       unlockedSlots: { ...r.initialUnlockedSlots },
       revealedPanels: { ...r.initialRevealedPanels },
+      completedTasks: {},
+      seenDialogues: [],
+      completedTrials: {},
       flags: {},
       statsCounters: emptyCounters(),
     };
@@ -212,6 +228,10 @@ export class GameEngine implements EngineContext {
   private bindAllHooks(): void {
     this.skillSystem.bindHooks(this);
     this.sceneQuestSystem.bindQuestHooks(this);
+    this.events.on("areaCleared", ({ areaId }) => {
+      const key = `__area:${areaId}`;
+      this.player.completedTasks[key] = (this.player.completedTasks[key] ?? 0) + 1;
+    });
     this.content.setup?.(this, this.events);
   }
 
@@ -373,6 +393,9 @@ export class GameEngine implements EngineContext {
         for (const m of action.modifiers) mods.push({ ...m, source: `action:${action.id}` });
       }
     }
+
+    // 6. Completed Trial tier permanent modifiers (e.g. Foundation grades)
+    mods.push(...this.trialSystem.collectModifiers(this.player.completedTrials));
 
     this.statsSystem.recalculate({
       player: this.player,
@@ -571,12 +594,16 @@ export class GameEngine implements EngineContext {
     text: string,
     canEnd = true,
     narration?: string,
-    options: { appendIfSameSpeaker?: boolean; choices?: DialogueOption[] } = {},
+    options: { dialogueId?: string; appendIfSameSpeaker?: boolean; choices?: DialogueOption[] } = {},
   ): void {
     if (this.combat.active) {
       this.combatSystem.reset();
     }
     this.player.revealedPanels.encounter = true;
+
+    if (options.dialogueId && !this.player.seenDialogues.includes(options.dialogueId)) {
+      this.player.seenDialogues.push(options.dialogueId);
+    }
 
     const newLines = [
       { text, kind: "speech" as const },
@@ -603,6 +630,62 @@ export class GameEngine implements EngineContext {
 
     this.log(`${speaker}: "${text}"`, "info");
     this.events.emit("stateChanged", { reason: "dialogue" });
+  }
+
+  evaluateRequirement(r: Requirement): boolean {
+    return evalReq(r, this);
+  }
+
+  evaluateTrial(trialId: string): TrialEvaluation | null {
+    return this.trialSystem.evaluate(trialId, this);
+  }
+
+  attemptTrial(trialId: string): TrialCompletionRecord | null {
+    const res = this.trialSystem.attempt(trialId, this);
+    if (res) this.events.emit("stateChanged", { reason: "trial" });
+    return res;
+  }
+
+  getRequirementNameResolver(): RequirementNameResolver {
+    return {
+      itemName: (id) => this.content.items.get(id)?.name ?? id,
+      skillName: (id) => this.content.skills.get(id)?.name ?? id,
+      questName: (id) => this.content.quests.get(id)?.name ?? id,
+      enemyName: (id) => this.content.enemies.get(id)?.name ?? id,
+      areaName: (id) => this.content.areas.get(id)?.name ?? id,
+      trialName: (id) => this.content.trials.get(id)?.name ?? id,
+    };
+  }
+
+  isChoiceVisible(choice: SceneChoice): boolean {
+    if (choice.finite && (this.player.completedTasks[choice.id] ?? 0) >= 1) return false;
+    if (choice.showWhen && !evalReq(choice.showWhen, this)) return false;
+    if (choice.hideWhen && evalReq(choice.hideWhen, this)) return false;
+    if (choice.visible && !choice.visible(this)) return false;
+    return true;
+  }
+
+  evaluateChoiceEnabled(choice: SceneChoice): { enabled: boolean; reason: string | null } {
+    const reqCheck = evaluateRequirementSpecs(choice.require, this);
+    const customOk = choice.enabled ? choice.enabled(this) : true;
+    const enabled = reqCheck.passed && customOk;
+    if (enabled) return { enabled: true, reason: null };
+
+    if (choice.disabledReason) {
+      const r =
+        typeof choice.disabledReason === "function"
+          ? choice.disabledReason(this)
+          : choice.disabledReason;
+      return { enabled: false, reason: r };
+    }
+    if (reqCheck.unmet.length > 0) {
+      const names = this.getRequirementNameResolver();
+      const labels = reqCheck.unmet
+        .map((spec) => formatRequirementSpec(spec, names))
+        .filter((s): s is string => s !== null);
+      return { enabled: false, reason: labels.length > 0 ? labels.join(", ") : null };
+    }
+    return { enabled: false, reason: null };
   }
 
   closeDialogue(): void {
@@ -642,7 +725,7 @@ export class GameEngine implements EngineContext {
     const scene = this.sceneQuestSystem.getCurrentScene();
     const choice = scene.choices.find((c) => c.id === choiceId);
     if (!choice) return false;
-    if (choice.visible && !choice.visible(this)) return false;
+    if (!this.isChoiceVisible(choice)) return false;
 
     const isSameTask =
       this.activeTask !== null &&
@@ -656,18 +739,20 @@ export class GameEngine implements EngineContext {
         this.events.emit("stateChanged", { reason: "taskLifecycle" });
         return true;
       }
-      if (choice.enabled && !choice.enabled(this)) return false;
+      if (!this.evaluateChoiceEnabled(choice).enabled) return false;
       this.activeTask.paused = false;
       this.events.emit("stateChanged", { reason: "taskLifecycle" });
       return true;
     }
 
-    if (choice.enabled && !choice.enabled(this)) return false;
+    if (!this.evaluateChoiceEnabled(choice).enabled) return false;
 
     const durMs = Math.round((choice.durationSec ?? 0) * 1000);
     if (durMs <= 0) {
       this.activeTask = null;
+      this.player.completedTasks[choice.id] = (this.player.completedTasks[choice.id] ?? 0) + 1;
       choice.action(this);
+      this.events.emit("taskCompleted", { sceneId: scene.id, choiceId: choice.id });
       this.events.emit("stateChanged", { reason: "choice" });
       return true;
     }
@@ -701,7 +786,7 @@ export class GameEngine implements EngineContext {
     if (!task || task.paused) return;
     const scene = this.sceneQuestSystem.getCurrentScene();
     const choice = scene.choices.find((c) => c.id === task.choiceId);
-    if (!choice || (choice.enabled && !choice.enabled(this))) {
+    if (!choice || !this.evaluateChoiceEnabled(choice).enabled) {
       task.paused = true;
     }
   }
@@ -717,11 +802,11 @@ export class GameEngine implements EngineContext {
 
     const scene = this.sceneQuestSystem.getCurrentScene();
     const choice = scene.choices.find((c) => c.id === task.choiceId);
-    if (!choice || (choice.visible && !choice.visible(this))) {
+    if (!choice || !this.isChoiceVisible(choice)) {
       this.activeTask = null;
       return "completed";
     }
-    if (choice.enabled && !choice.enabled(this)) {
+    if (!this.evaluateChoiceEnabled(choice).enabled) {
       task.paused = true;
       return "completed";
     }
@@ -739,14 +824,15 @@ export class GameEngine implements EngineContext {
       task.elapsedMs = task.elapsedMs % task.durationMs;
     }
 
+    this.player.completedTasks[choice.id] = (this.player.completedTasks[choice.id] ?? 0) + 1;
     choice.action(this);
     this.events.emit("taskCompleted", { sceneId: task.sceneId, choiceId: task.choiceId });
 
     // If repeatable, verify it's still valid after its action ran.
     if (wasRepeatable && this.activeTask === task) {
       const stillHere = this.currentSceneId === task.sceneId;
-      const stillVisible = !choice.visible || choice.visible(this);
-      const stillEnabled = !choice.enabled || choice.enabled(this);
+      const stillVisible = this.isChoiceVisible(choice);
+      const stillEnabled = this.evaluateChoiceEnabled(choice).enabled;
       if (!stillHere || !stillVisible) {
         this.activeTask = null;
       } else if (!stillEnabled) {
@@ -829,6 +915,14 @@ export class GameEngine implements EngineContext {
         equipment: { ...this.player.equipment },
         unlockedSlots: { ...this.player.unlockedSlots },
         revealedPanels: { ...this.player.revealedPanels },
+        completedTasks: { ...this.player.completedTasks },
+        seenDialogues: [...this.player.seenDialogues],
+        completedTrials: Object.fromEntries(
+          Object.entries(this.player.completedTrials).map(([k, v]) => [
+            k,
+            { ...v, unlockedTierIds: [...v.unlockedTierIds] },
+          ]),
+        ),
         flags: { ...this.player.flags },
         statsCounters: {
           ...this.player.statsCounters,
@@ -892,6 +986,14 @@ export class GameEngine implements EngineContext {
       revealedPanels: data.player.revealedPanels
         ? { ...data.player.revealedPanels }
         : { encounter: true, player: true, inventory: true, log: true },
+      completedTasks: { ...(data.player.completedTasks ?? {}) },
+      seenDialogues: [...(data.player.seenDialogues ?? [])],
+      completedTrials: Object.fromEntries(
+        Object.entries(data.player.completedTrials ?? {}).map(([k, v]) => [
+          k,
+          { ...v, unlockedTierIds: [...(v.unlockedTierIds ?? [])] },
+        ]),
+      ),
       flags: { ...data.player.flags },
       statsCounters: {
         ...emptyCounters(),

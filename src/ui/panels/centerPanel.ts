@@ -106,11 +106,11 @@ export class CenterPanel {
       const task = this.engine.activeTask;
       const taskSig = task ? `${task.sceneId}:${task.choiceId}:${task.paused ? "p" : "r"}` : "none";
       const choiceSigs = scene.choices.map((c) => {
-        const vis = c.visible ? c.visible(this.engine) : true;
+        const vis = this.engine.isChoiceVisible(c);
         if (!vis) return `${c.id}:0`;
-        const en = c.enabled ? c.enabled(this.engine) : true;
+        const enCheck = this.engine.evaluateChoiceEnabled(c);
         const lbl = typeof c.label === "function" ? c.label(this.engine) : c.label;
-        return `${c.id}:1:${en ? 1 : 0}:${lbl}`;
+        return `${c.id}:1:${enCheck.enabled ? 1 : 0}:${enCheck.reason ?? ""}:${lbl}`;
       });
       return `scene|${scene.id}|${desc}|${taskSig}|${choiceSigs.join(",")}`;
     }
@@ -209,9 +209,10 @@ export class CenterPanel {
     const activeTask = this.engine.activeTask;
 
     for (const choice of scene.choices) {
-      if (choice.visible && !choice.visible(this.engine)) continue;
+      if (!this.engine.isChoiceVisible(choice)) continue;
 
-      const enabled = choice.enabled ? choice.enabled(this.engine) : true;
+      const enCheck = this.engine.evaluateChoiceEnabled(choice);
+      const enabled = enCheck.enabled;
       const isThisTask =
         activeTask !== null &&
         activeTask.sceneId === scene.id &&
@@ -226,9 +227,7 @@ export class CenterPanel {
       btn.disabled = !enabled;
 
       const labelText = typeof choice.label === "function" ? choice.label(this.engine) : choice.label;
-      const disabledHint = !enabled && choice.disabledReason
-        ? ` (${typeof choice.disabledReason === "function" ? choice.disabledReason(this.engine) : choice.disabledReason})`
-        : "";
+      const disabledHint = !enabled && enCheck.reason ? ` (${enCheck.reason})` : "";
 
       if (isThisTask && activeTask) {
         const pct = Math.max(0, Math.min(100, (activeTask.elapsedMs / activeTask.durationMs) * 100));

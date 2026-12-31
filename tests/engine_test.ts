@@ -1,7 +1,10 @@
 import { createGameContent } from "../src/content/index.ts";
 import { GameEngine } from "../src/engine/engine.ts";
+import { Registry } from "../src/engine/registry.ts";
+import { formatRequirementSpec, req } from "../src/engine/requirements.ts";
 import { DAY_MINUTES } from "../src/engine/rules.ts";
 import { decodeSaveBase64, encodeSaveBase64 } from "../src/engine/save.ts";
+import type { TrialDef } from "../src/engine/types.ts";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -330,4 +333,192 @@ Deno.test("Save export/import roundtrip preserves state and recomputes skill lev
     "skill level recomputed identically from totalXp",
   );
   assert(engine2.player.derived.weaponStr === 3, "equipped weapon re-linked cleanly");
+});
+
+Deno.test("Declarative Requirement evaluation, disclosure modes, and completedTasks/seenDialogues persistence", () => {
+  const engine = new GameEngine(createGameContent(), { seed: 303 });
+  const names = engine.getRequirementNameResolver();
+
+  expect(
+    formatRequirementSpec({ req: req.itemEquipped("broomstick"), display: "explicit" }, names) ===
+      "Equip Borrowed Broomstick",
+    "explicit disclosure formats readable requirement",
+  );
+  expect(
+    formatRequirementSpec({ req: req.itemEquipped("broomstick"), display: "masked" }, names) ===
+      "Locked",
+    "masked disclosure hides exact target behind Locked",
+  );
+  expect(
+    formatRequirementSpec({ req: req.itemEquipped("broomstick"), display: "hidden" }, names) ===
+      null,
+    "hidden disclosure returns null",
+  );
+
+  expect(!engine.evaluateRequirement(req.taskDone("ch0_wake_up")), "ch0_wake_up not done yet");
+  expect(!engine.evaluateRequirement(req.dialogueSeen("hu_orders")), "hu_orders not seen yet");
+
+  engine.triggerChoice("ch0_wake_up");
+  for (let i = 0; i < 3; i++) engine.tick();
+
+  expect(engine.evaluateRequirement(req.taskDone("ch0_wake_up")), "ch0_wake_up recorded in completedTasks");
+  expect(engine.evaluateRequirement(req.dialogueSeen("hu_orders")), "hu_orders recorded in seenDialogues");
+  expect(engine.player.flags.ch0_stage === undefined, "Chapter 0 no longer uses ch0_stage integer flags");
+
+  // Save/load preserves completedTasks and seenDialogues
+  const encoded = encodeSaveBase64(engine.exportSave());
+  const restored = new GameEngine(createGameContent(), { seed: 303 });
+  restored.loadSave(decodeSaveBase64(encoded));
+  expect(restored.evaluateRequirement(req.taskDone("ch0_wake_up")), "completedTasks restored");
+  expect(restored.evaluateRequirement(req.dialogueSeen("hu_orders")), "seenDialogues restored");
+});
+
+Deno.test("Deterministic Trials: cumulative mode unlocks all qualifying tiers and consumes onComplete factors", () => {
+  const examTrial: TrialDef = {
+    id: "outer_disciple_exam",
+    name: "Outer Disciple Exam",
+    description: "Deterministic sect admission trial.",
+    basePct: 30,
+    minPassPct: 50,
+    tierMode: "cumulative",
+    factors: [
+      {
+        id: "has_cracker",
+        req: req.hasItem("stale_cracker", 1),
+        weightPct: 20,
+        display: "explicit",
+        consume: "onComplete",
+      },
+      {
+        id: "slacking_lv1",
+        req: req.skillLevel("slacking", 1),
+        weightPct: 25,
+        display: "explicit",
+      },
+      {
+        id: "has_wealth",
+        req: req.wealth(100),
+        weightPct: 25,
+        display: "masked",
+      },
+    ],
+    tiers: [
+      {
+        id: "pass",
+        name: "Outer Disciple",
+        minPct: 50,
+        description: "Admitted to the Outer Sect.",
+        onGrant: (ctx) => ctx.setFlag("admitted_outer", true),
+      },
+      {
+        id: "bundle",
+        name: "Starter Bundle",
+        minPct: 70,
+        description: "Granted starter honey buns.",
+        onGrant: (ctx) => ctx.giveItem("honey_bun", 2),
+      },
+      {
+        id: "honors",
+        name: "Elder's Favor",
+        minPct: 90,
+        description: "Unlocked extra NPC dialogue.",
+        onGrant: (ctx) => ctx.setFlag("elder_favor", true),
+      },
+    ],
+  };
+
+  const pack = createGameContent();
+  pack.trials = new Registry([examTrial]);
+  const engine = new GameEngine(pack, { seed: 404 });
+
+  // Initially 30% < 50% minPassPct -> cannot attempt
+  const ev1 = engine.evaluateTrial("outer_disciple_exam");
+  assert(ev1, "trial evaluates");
+  expect(ev1.scorePct === 30 && !ev1.canAttempt, "cannot attempt below minPassPct");
+  expect(engine.attemptTrial("outer_disciple_exam") === null, "attempt returns null below threshold");
+
+  // Satisfy cracker (+20%) + slacking lv1 (+25%) => 75% (qualifies for 50% pass + 70% bundle, not 90% honors)
+  engine.giveItem("stale_cracker", 1);
+  engine.giveSkillXp("slacking", 100, false);
+  const ev2 = engine.evaluateTrial("outer_disciple_exam");
+  assert(ev2, "trial evaluates at 75%");
+  expect(ev2.scorePct === 75 && ev2.canAttempt, "can attempt at 75%");
+  expect(ev2.qualifiedTiers.length === 2, "qualifies for 2 cumulative tiers");
+
+  const rec = engine.attemptTrial("outer_disciple_exam");
+  assert(rec, "trial attempt succeeds");
+  expect(rec.scorePct === 75, "records 75%");
+  expect(rec.gradeTierId === "bundle", "topTier is bundle");
+  expect(rec.unlockedTierIds.join(",") === "pass,bundle", "both pass and bundle tiers unlocked");
+  expect(!engine.hasItem("stale_cracker", 1), "consume: onComplete consumed stale_cracker");
+  expect(engine.getFlag("admitted_outer", false) === true, "50% tier onGrant ran");
+  expect(engine.hasItem("honey_bun", 2), "70% tier onGrant gave 2 honey buns");
+  expect(engine.getFlag("elder_favor", false) === false, "90% tier did NOT grant");
+  expect(engine.evaluateRequirement(req.trialPassed("outer_disciple_exam", "bundle")), "trialPassed matches tier");
+  expect(engine.attemptTrial("outer_disciple_exam") === null, "non-repeatable trial cannot be retaken");
+});
+
+Deno.test("Deterministic Trials: grade mode awards single highest tier, applies permanent modifiers, and persists across saves", () => {
+  const breakthroughTrial: TrialDef = {
+    id: "foundation_breakthrough",
+    name: "Foundation Establishment",
+    description: "Stamp your permanent foundation grade.",
+    basePct: 50,
+    minPassPct: 50,
+    tierMode: "grade",
+    factors: [
+      { id: "f1", req: req.hasItem("honey_bun", 1), weightPct: 25, display: "explicit" },
+      { id: "f2", req: req.wealth(50), weightPct: 25, display: "explicit" },
+    ],
+    tiers: [
+      {
+        id: "flawed",
+        name: "Flawed Foundation",
+        minPct: 50,
+        description: "Permanent -2 STR penalty.",
+        modifiers: [{ target: "str", flat: -2 }],
+      },
+      {
+        id: "earth",
+        name: "Earth Foundation",
+        minPct: 75,
+        description: "Permanent +5 STR.",
+        modifiers: [{ target: "str", flat: 5 }],
+      },
+      {
+        id: "heaven",
+        name: "Heaven Foundation",
+        minPct: 100,
+        description: "Permanent +12 STR.",
+        modifiers: [{ target: "str", flat: 12 }],
+      },
+    ],
+  };
+
+  const makePack = () => {
+    const p = createGameContent();
+    p.trials = new Registry([breakthroughTrial]);
+    return p;
+  };
+
+  const engine1 = new GameEngine(makePack(), { seed: 505 });
+  const baseStr = engine1.player.derived.str;
+
+  // Hit 75% -> Earth Foundation ONLY (not Flawed's -2 STR!)
+  engine1.giveItem("honey_bun", 1);
+  const rec = engine1.attemptTrial("foundation_breakthrough");
+  assert(rec, "breakthrough succeeds");
+  expect(rec.gradeTierId === "earth", "awarded Earth Foundation");
+  expect(rec.unlockedTierIds.length === 1 && rec.unlockedTierIds[0] === "earth", "only single grade tier granted");
+  expect(engine1.player.derived.str === baseStr + 5, `STR should be ${baseStr + 5}, got ${engine1.player.derived.str}`);
+
+  // Save & load roundtrip keeps permanent Earth Foundation modifier active
+  const encoded = encodeSaveBase64(engine1.exportSave());
+  const engine2 = new GameEngine(makePack(), { seed: 505 });
+  engine2.loadSave(decodeSaveBase64(encoded));
+  expect(engine2.player.completedTrials.foundation_breakthrough?.gradeTierId === "earth", "grade persisted");
+  expect(
+    engine2.player.derived.str === baseStr + 5,
+    "permanent foundation modifier re-applied cleanly after save load",
+  );
 });

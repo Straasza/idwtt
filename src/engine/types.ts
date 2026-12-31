@@ -182,6 +182,114 @@ export interface ActiveTask {
   paused: boolean;
 }
 
+export type RequirementDisplayMode = "explicit" | "masked" | "hidden";
+
+export type Requirement =
+  | { kind: "taskDone"; taskId: string; count?: number }
+  | { kind: "questStatus"; questId: string; status: "active" | "completed" }
+  | { kind: "dialogueSeen"; dialogueId: string }
+  | { kind: "trialCompleted"; trialId: string; tierId?: string }
+  | { kind: "skillLevel"; skillId: string; level: number }
+  | { kind: "enemyDefeated"; enemyId: string; count?: number }
+  | { kind: "areaCleared"; areaId: string }
+  | { kind: "flag"; key: string; value?: boolean | number | string }
+  | { kind: "hasItem"; itemId: string; amount?: number }
+  | { kind: "itemEquipped"; itemId: string }
+  | { kind: "currency"; currencyId: string; amount: number }
+  | { kind: "all"; reqs: Requirement[] }
+  | { kind: "any"; reqs: Requirement[] }
+  | { kind: "not"; req: Requirement }
+  | {
+      kind: "custom";
+      label: string;
+      graphDeps?: string[];
+      test: (ctx: EngineContext) => boolean;
+    };
+
+export interface RequirementSpec {
+  req: Requirement;
+  display: RequirementDisplayMode;
+  label?: string;
+}
+
+export interface TrialFactor {
+  id: string;
+  req: Requirement;
+  weightPct: number;
+  display: RequirementDisplayMode;
+  label?: string;
+  consume?: "never" | "onComplete";
+}
+
+export interface TrialTier {
+  id: string;
+  name: string;
+  minPct: number;
+  description: string;
+  modifiers?: Modifier[];
+  onGrant?: (ctx: EngineContext) => void;
+}
+
+export interface TrialDef {
+  id: string;
+  name: string;
+  description: string;
+  areaName?: string;
+  showWhen?: Requirement;
+  require?: RequirementSpec[];
+  basePct?: number;
+  minPassPct: number;
+  maxPct?: number;
+  tierMode: "cumulative" | "grade";
+  factors: TrialFactor[];
+  tiers: TrialTier[];
+  repeatable?: boolean;
+}
+
+export interface TrialCompletionRecord {
+  trialId: string;
+  scorePct: number;
+  gradeTierId: string;
+  unlockedTierIds: string[];
+}
+
+export interface TrialEvaluation {
+  trial: TrialDef;
+  visible: boolean;
+  canAttempt: boolean;
+  scorePct: number;
+  minPassPct: number;
+  unmetRequired: RequirementSpec[];
+  factorResults: Array<{ factor: TrialFactor; met: boolean }>;
+  qualifiedTiers: TrialTier[];
+  topTier: TrialTier | null;
+  completed: TrialCompletionRecord | null;
+}
+
+/** Optional declarative outcomes metadata on a SceneChoice for verification & graph visualization. */
+export interface ChoiceProduces {
+  dialogueId?: string;
+  dialogueSpeaker?: string;
+  /** Cosmetic NPC chats can be filtered out in the dev graph viewer. */
+  dialogueCosmetic?: boolean;
+  grantsItems?: string[];
+  startsQuestId?: string;
+  movesToSceneId?: string;
+  entersAreaId?: string;
+  attemptsTrialId?: string;
+  difficultyNote?: string;
+}
+
+/** Extra reactive graph edge (e.g. ContentPack.setup event hooks like discarding an item). */
+export interface GraphHookEdge {
+  fromKind: "item" | "task" | "scene" | "quest" | "trial" | "area";
+  fromId: string;
+  toKind: "scene" | "dialogue" | "quest" | "trial";
+  toId: string;
+  label: string;
+  dashed?: boolean;
+}
+
 export interface PlayerState {
   name: string;
   titleId: string;
@@ -203,6 +311,12 @@ export interface PlayerState {
   equipment: Record<EquipSlot, string | null>;
   unlockedSlots: Record<EquipSlot, boolean>;
   revealedPanels: RevealedPanels;
+  /** Monotonic completion counts for every finished choice/task ID (and `__area:<id>` clears). */
+  completedTasks: Record<string, number>;
+  /** Named dialogues that the player has seen. */
+  seenDialogues: string[];
+  /** Completed Trials and their deterministic achieved tiers. */
+  completedTrials: Record<string, TrialCompletionRecord>;
   flags: Record<string, boolean | number | string>;
   statsCounters: PlayerCounters;
 }
@@ -422,6 +536,16 @@ export interface SceneChoice {
   durationSec?: number;
   /** When true on a timed task, repeats automatically until stopped or unavailable. */
   repeatable?: boolean;
+  /** When true, hides automatically once completed once (equivalent to hideWhen: taskDone(id)). */
+  finite?: boolean;
+  /** Declarative visibility gate (evaluated before showing choice). */
+  showWhen?: Requirement;
+  /** Declarative hide gate (choice hides once true). */
+  hideWhen?: Requirement;
+  /** Declarative hard usability requirements (greyed-out if unmet). */
+  require?: RequirementSpec[];
+  /** Declarative outcomes metadata for static verification and the dev state-graph visualizer. */
+  produces?: ChoiceProduces;
   visible?: (ctx: EngineContext) => boolean;
   enabled?: (ctx: EngineContext) => boolean;
   disabledReason?: string | ((ctx: EngineContext) => string);
@@ -434,6 +558,10 @@ export interface SceneDef {
   areaName: string | ((ctx: EngineContext) => string);
   /** Specific location inside the area (shown in Bottom-Center). */
   locationName: string | ((ctx: EngineContext) => string);
+  /** Optional static display label for the dev state-graph visualizer when locationName is dynamic. */
+  graphLabel?: string;
+  /** Optional grouping tag (e.g. "sandbox") for verifier reachability & graph filtering. */
+  group?: string;
   isIndoors: boolean;
   isDark?: boolean;
   description: string | ((ctx: EngineContext) => string);
@@ -566,6 +694,12 @@ export interface GameEvents {
   sceneEntered: { sceneId: string; fromSceneId: string | null };
   questStarted: { questId: string };
   questCompleted: { questId: string };
+  trialCompleted: {
+    trialId: string;
+    scorePct: number;
+    gradeTierId: string;
+    unlockedTierIds: string[];
+  };
   taskCompleted: { sceneId: string; choiceId: string };
   energyEmptyTick: { sceneId: string };
   stateChanged: { reason: string };
@@ -618,6 +752,9 @@ export interface SaveDataV1 {
     equipment: Record<EquipSlot, string | null>;
     unlockedSlots: Record<EquipSlot, boolean>;
     revealedPanels?: RevealedPanels;
+    completedTasks?: Record<string, number>;
+    seenDialogues?: string[];
+    completedTrials?: Record<string, TrialCompletionRecord>;
     flags: Record<string, boolean | number | string>;
     statsCounters: PlayerCounters;
   };
@@ -657,9 +794,12 @@ export interface EngineContext {
     text: string,
     canEnd?: boolean,
     narration?: string,
-    options?: { appendIfSameSpeaker?: boolean; choices?: DialogueOption[] },
+    options?: { dialogueId?: string; appendIfSameSpeaker?: boolean; choices?: DialogueOption[] },
   ): void;
   closeDialogue(): void;
+  evaluateRequirement(r: Requirement): boolean;
+  evaluateTrial(trialId: string): TrialEvaluation | null;
+  attemptTrial(trialId: string): TrialCompletionRecord | null;
   discardItem(uid: string, amount?: number): boolean;
   isItemEquipped(itemId: string): boolean;
   revealPanels(panels: Partial<RevealedPanels>): void;

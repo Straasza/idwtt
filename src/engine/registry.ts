@@ -5,6 +5,7 @@ import type {
   EngineContext,
   EngineRules,
   GameEvents,
+  GraphHookEdge,
   ItemDef,
   QuestDef,
   SceneDef,
@@ -12,6 +13,7 @@ import type {
   StatusEffectDef,
   TitleDef,
   ToggleActionDef,
+  TrialDef,
   WeatherDef,
 } from "./types.ts";
 
@@ -75,9 +77,12 @@ export interface ContentPack {
   areas: Registry<AreaDef>;
   scenes: Registry<SceneDef>;
   quests: Registry<QuestDef>;
+  trials: Registry<TrialDef>;
   actions: Registry<ToggleActionDef>;
   startingItems?: Array<{ itemId: string; amount: number }>;
   startingActions?: string[];
+  /** Optional reactive event edges documented for the dev state-graph visualizer. */
+  graphHooks?: GraphHookEdge[];
   /** Optional content-level event bindings (e.g. reactive story triggers). */
   setup?: (ctx: EngineContext, events: EventBus<GameEvents>) => void;
 }

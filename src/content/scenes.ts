@@ -1,23 +1,27 @@
+import { req } from "../engine/requirements.ts";
 import type { SceneDef } from "../engine/types.ts";
+
+const DEFIANCE_PENDING = req.flag("ch0_defiance_pending", true);
 
 export const SCENE_DEFS: SceneDef[] = [
   // =========================================================================
-  // CHAPTER 0: SERVANT PROLOGUE (Disjointed Tutorial State)
+  // CHAPTER 0: SERVANT PROLOGUE (Declarative Requirement-Driven State Graph)
   // =========================================================================
   {
     id: "stewards_courtyard",
     areaName: "Sect Outskirts",
-    locationName: (ctx) => (ctx.getFlag("ch0_stage", 0) === 0 ? "???" : "Steward's Courtyard"),
+    locationName: (ctx) =>
+      ctx.evaluateRequirement(req.taskDone("ch0_wake_up")) ? "Steward's Courtyard" : "???",
+    graphLabel: "Steward's Courtyard",
     isIndoors: false,
     description: (ctx) => {
-      const stage = ctx.getFlag("ch0_stage", 0);
-      if (stage === 0) {
+      if (!ctx.evaluateRequirement(req.taskDone("ch0_wake_up"))) {
         return ".. zzz.. you feel a nudge..";
       }
-      if (stage === 1) {
+      if (!ctx.evaluateRequirement(req.taskDone("ch0_talk_mu"))) {
         return "The sect's Steward is giving orders. Looks like Senior Servant Mu poked you awake: you can see her glaring at you in the side of your vision.";
       }
-      if (stage === 2) {
+      if (!ctx.evaluateRequirement(req.taskDone("ch0_follow_mu"))) {
         return "";
       }
       return "Dust and fallen leaves coat the flagstones of the Steward's Courtyard.";
@@ -27,13 +31,18 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_wake_up",
         label: "=> Wake up",
         durationSec: 3,
-        visible: (ctx) => ctx.getFlag("ch0_stage", 0) === 0,
+        finite: true,
+        produces: {
+          dialogueId: "hu_orders",
+          dialogueSpeaker: "Steward Hu",
+        },
         action: (ctx) => {
-          ctx.setFlag("ch0_stage", 1);
           ctx.openDialogue(
             "Steward Hu",
             "...should be all your duties. Your seniors will cover the details.",
             true,
+            undefined,
+            { dialogueId: "hu_orders" },
           );
         },
       },
@@ -42,14 +51,19 @@ export const SCENE_DEFS: SceneDef[] = [
         label: "=> Talk to Mu",
         tone: "dialogue",
         durationSec: 2,
-        visible: (ctx) => ctx.getFlag("ch0_stage", 0) === 1,
+        finite: true,
+        showWhen: req.taskDone("ch0_wake_up"),
+        produces: {
+          dialogueId: "mu_intro",
+          dialogueSpeaker: "Senior Servant Mu",
+        },
         action: (ctx) => {
-          ctx.setFlag("ch0_stage", 2);
           ctx.openDialogue(
             "Senior Servant Mu",
             "Dozing off on your first orders? Sect standards have truly fallen. Come, we'll put you to work regardless.",
             false,
             "Senior Servant Mu turns toward the yard, waiting for you to fall in step.",
+            { dialogueId: "mu_intro" },
           );
         },
       },
@@ -57,9 +71,14 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_follow_mu",
         label: "=> Follow Mu",
         durationSec: 2,
-        visible: (ctx) => ctx.getFlag("ch0_stage", 0) === 2,
+        finite: true,
+        showWhen: req.taskDone("ch0_talk_mu"),
+        produces: {
+          dialogueId: "mu_broomstick",
+          dialogueSpeaker: "Senior Servant Mu",
+          grantsItems: ["broomstick"],
+        },
         action: (ctx) => {
-          ctx.setFlag("ch0_stage", 3);
           ctx.revealPanels({
             encounter: true,
             player: true,
@@ -70,6 +89,8 @@ export const SCENE_DEFS: SceneDef[] = [
             "Senior Servant Mu",
             "Here's a broomstick. Now, start sweeping.",
             false,
+            undefined,
+            { dialogueId: "mu_broomstick" },
           );
           ctx.log("Received a Borrowed Broomstick! Equip it from your inventory.", "loot");
         },
@@ -78,12 +99,11 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_sweep_1",
         label: "Sweep the courtyard",
         durationSec: 5,
-        visible: (ctx) =>
-          ctx.getFlag("ch0_stage", 0) === 3 && !ctx.getFlag("ch0_defiance_pending", false),
-        enabled: (ctx) => ctx.isItemEquipped("broomstick"),
-        disabledReason: "Equip Borrowed Broomstick",
+        finite: true,
+        showWhen: req.taskDone("ch0_follow_mu"),
+        hideWhen: DEFIANCE_PENDING,
+        require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
         action: (ctx) => {
-          ctx.setFlag("ch0_stage", 4);
           ctx.log("You swept a stretch of the courtyard.", "info");
         },
       },
@@ -91,12 +111,11 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_sweep_2",
         label: "Sweep the courtyard..",
         durationSec: 7,
-        visible: (ctx) =>
-          ctx.getFlag("ch0_stage", 0) === 4 && !ctx.getFlag("ch0_defiance_pending", false),
-        enabled: (ctx) => ctx.isItemEquipped("broomstick"),
-        disabledReason: "Equip Borrowed Broomstick",
+        finite: true,
+        showWhen: req.taskDone("ch0_sweep_1"),
+        hideWhen: DEFIANCE_PENDING,
+        require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
         action: (ctx) => {
-          ctx.setFlag("ch0_stage", 5);
           ctx.log("You swept more dust across the flagstones.", "info");
         },
       },
@@ -104,16 +123,21 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_sweep_3",
         label: "Sweep the courtyard....",
         durationSec: 10,
-        visible: (ctx) =>
-          ctx.getFlag("ch0_stage", 0) === 5 && !ctx.getFlag("ch0_defiance_pending", false),
-        enabled: (ctx) => ctx.isItemEquipped("broomstick"),
-        disabledReason: "Equip Borrowed Broomstick",
+        finite: true,
+        showWhen: req.taskDone("ch0_sweep_2"),
+        hideWhen: DEFIANCE_PENDING,
+        require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
+        produces: {
+          dialogueId: "mu_bored",
+          dialogueSpeaker: "Senior Servant Mu",
+        },
         action: (ctx) => {
-          ctx.setFlag("ch0_stage", 6);
           ctx.openDialogue(
             "Senior Servant Mu",
             "Bored already? Well, let's move on.",
             false,
+            undefined,
+            { dialogueId: "mu_bored" },
           );
         },
       },
@@ -121,15 +145,23 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_follow_mu_room",
         label: "=> Follow Mu",
         durationSec: 2,
-        visible: (ctx) =>
-          ctx.getFlag("ch0_stage", 0) === 6 && !ctx.getFlag("ch0_defiance_pending", false),
+        finite: true,
+        showWhen: req.taskDone("ch0_sweep_3"),
+        hideWhen: DEFIANCE_PENDING,
+        produces: {
+          dialogueId: "mu_quarters",
+          dialogueSpeaker: "Senior Servant Mu",
+          movesToSceneId: "servant_quarters",
+          startsQuestId: "tidy_courtyard",
+        },
         action: (ctx) => {
-          ctx.setFlag("ch0_stage", 7);
           ctx.moveToScene("servant_quarters", { keepDialogue: true });
           ctx.openDialogue(
             "Senior Servant Mu",
             "Here's where you'll stay. Now, let me know when you're done tidying the courtyard - I have more work for you.",
             true,
+            undefined,
+            { dialogueId: "mu_quarters" },
           );
           ctx.startQuest("tidy_courtyard", { sweep_courtyard: 3 });
         },
@@ -139,10 +171,9 @@ export const SCENE_DEFS: SceneDef[] = [
         label: "Sweep the courtyard",
         durationSec: 5,
         repeatable: true,
-        visible: (ctx) =>
-          ctx.getFlag("ch0_stage", 0) >= 7 && !ctx.getFlag("ch0_defiance_pending", false),
-        enabled: (ctx) => ctx.isItemEquipped("broomstick"),
-        disabledReason: "Equip Borrowed Broomstick",
+        showWhen: req.taskDone("ch0_follow_mu_room"),
+        hideWhen: DEFIANCE_PENDING,
+        require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
         action: (ctx) => {
           ctx.log("You swept the courtyard.", "info");
         },
@@ -150,8 +181,11 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "ch0_to_quarters",
         label: "<= Return to Servant's Room",
-        visible: (ctx) =>
-          ctx.getFlag("ch0_stage", 0) >= 7 && !ctx.getFlag("ch0_defiance_pending", false),
+        showWhen: req.taskDone("ch0_follow_mu_room"),
+        hideWhen: DEFIANCE_PENDING,
+        produces: {
+          movesToSceneId: "servant_quarters",
+        },
         action: (ctx) => ctx.moveToScene("servant_quarters"),
       },
     ],
@@ -175,7 +209,7 @@ export const SCENE_DEFS: SceneDef[] = [
         tone: "rest",
         durationSec: 1,
         repeatable: true,
-        visible: (ctx) => !ctx.getFlag("ch0_defiance_pending", false),
+        hideWhen: DEFIANCE_PENDING,
         action: (ctx) => {
           ctx.heal(4);
           ctx.restoreEnergy(15);
@@ -184,10 +218,12 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "ch0_rummage_bed",
         label: "Rummage under the bed",
-        visible: (ctx) =>
-          !ctx.getFlag("found_quarters_blanket", false) && !ctx.getFlag("ch0_defiance_pending", false),
+        finite: true,
+        hideWhen: DEFIANCE_PENDING,
+        produces: {
+          grantsItems: ["thick_blanket"],
+        },
         action: (ctx) => {
-          ctx.setFlag("found_quarters_blanket", true);
           ctx.giveItem("thick_blanket", 1);
           ctx.log("Found a Quilted Blanket under the bunk.", "loot");
         },
@@ -195,7 +231,10 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "ch0_out_courtyard",
         label: "=> Step out to the courtyard",
-        visible: (ctx) => !ctx.getFlag("ch0_defiance_pending", false),
+        hideWhen: DEFIANCE_PENDING,
+        produces: {
+          movesToSceneId: "stewards_courtyard",
+        },
         action: (ctx) => ctx.moveToScene("stewards_courtyard"),
       },
     ],
@@ -204,12 +243,17 @@ export const SCENE_DEFS: SceneDef[] = [
     id: "ch0_thwack",
     areaName: "Sect Outskirts",
     locationName: "???",
+    graphLabel: "*THWACK* (Defiance)",
     isIndoors: false,
     description: "*THWACK*",
     choices: [
       {
         id: "ch0_wake_prison",
         label: "=> ???",
+        finite: true,
+        produces: {
+          movesToSceneId: "sect_prison",
+        },
         action: (ctx) => ctx.moveToScene("sect_prison"),
       },
     ],
@@ -225,13 +269,18 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "talk_prison_guard",
         label: "Talk to Guard",
         tone: "dialogue",
+        produces: {
+          dialogueId: "prison_guard_softlock",
+          dialogueSpeaker: "Prison Guard",
+          dialogueCosmetic: true,
+        },
         action: (ctx) => {
           ctx.openDialogue(
             "Prison Guard",
             'Ah, you\'re awake. I\'ve been told you were sentenced to "soft lock", whatever that means.',
             true,
             undefined,
-            { appendIfSameSpeaker: false },
+            { dialogueId: "prison_guard_softlock", appendIfSameSpeaker: false },
           );
         },
       },
@@ -245,6 +294,7 @@ export const SCENE_DEFS: SceneDef[] = [
     id: "bedroom",
     areaName: "Sect Grounds",
     locationName: "Cozy Bedroom",
+    group: "sandbox",
     isIndoors: true,
     description: (ctx) => {
       const rested = ctx.hasEffect("well_rested")
@@ -273,9 +323,11 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "check_drawer",
         label: "Rummage Under the Bed",
-        visible: (ctx) => !ctx.getFlag("found_bedroom_stash", false),
+        finite: true,
+        produces: {
+          grantsItems: ["broomstick", "thick_blanket"],
+        },
         action: (ctx) => {
-          ctx.setFlag("found_bedroom_stash", true);
           ctx.giveItem("broomstick", 1);
           ctx.giveItem("thick_blanket", 1);
           ctx.log(
@@ -287,11 +339,13 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "go_pantry",
         label: "=> Sneak to the Pantry",
+        produces: { movesToSceneId: "pantry" },
         action: (ctx) => ctx.moveToScene("pantry"),
       },
       {
         id: "go_courtyard",
         label: "=> Step Out to the Courtyard",
+        produces: { movesToSceneId: "courtyard" },
         action: (ctx) => ctx.moveToScene("courtyard"),
       },
     ],
@@ -300,6 +354,7 @@ export const SCENE_DEFS: SceneDef[] = [
     id: "pantry",
     areaName: "Sect Grounds",
     locationName: "Kitchen Pantry",
+    group: "sandbox",
     isIndoors: true,
     description:
       "Shelves stacked with crackers, jars of jam, and a suspiciously warm tray of honey buns.",
@@ -307,6 +362,7 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "grab_cracker",
         label: "Pocket a Stale Cracker (Free)",
+        produces: { grantsItems: ["stale_cracker"] },
         action: (ctx) => {
           ctx.giveItem("stale_cracker", 1);
           ctx.log("Grabbed a Stale Cracker from the jar.", "loot");
@@ -315,8 +371,8 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "buy_honey_bun",
         label: "Buy Warm Honey Bun (20 copper)",
-        enabled: (ctx) => ctx.player.wealth >= 20,
-        disabledReason: "Need 20 copper",
+        require: [{ req: req.wealth(20), display: "explicit", label: "Need 20 copper" }],
+        produces: { grantsItems: ["honey_bun"] },
         action: (ctx) => {
           if (ctx.spendWealth(20)) {
             ctx.giveItem("honey_bun", 1);
@@ -325,8 +381,9 @@ export const SCENE_DEFS: SceneDef[] = [
         },
       },
       {
-        id: "back_bedroom",
+        id: "pantry_back_bedroom",
         label: "<= Return to Bedroom",
+        produces: { movesToSceneId: "bedroom" },
         action: (ctx) => ctx.moveToScene("bedroom"),
       },
     ],
@@ -335,6 +392,7 @@ export const SCENE_DEFS: SceneDef[] = [
     id: "courtyard",
     areaName: "Sect Grounds",
     locationName: "Training Courtyard",
+    group: "sandbox",
     isIndoors: false,
     description: (ctx) => {
       const q = ctx.getQuestState("prove_you_tried");
@@ -351,12 +409,19 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "talk_kael",
         label: "Talk to Master Kael",
         tone: "dialogue",
-        visible: (ctx) => !ctx.getQuestState("prove_you_tried"),
+        hideWhen: req.any(req.questActive("prove_you_tried"), req.questDone("prove_you_tried")),
+        produces: {
+          dialogueId: "kael_intro",
+          dialogueSpeaker: "Master Kael",
+          startsQuestId: "prove_you_tried",
+        },
         action: (ctx) => {
           ctx.openDialogue(
             "Master Kael",
             "Two dummies. That is all I ask before noon. Don't make me fetch the cold bucket.",
             true,
+            undefined,
+            { dialogueId: "kael_intro" },
           );
           ctx.startQuest("prove_you_tried");
         },
@@ -365,6 +430,10 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "start_drill",
         label: "Start Morning Drill (3)",
         tone: "combat",
+        produces: {
+          entersAreaId: "courtyard_drill",
+          difficultyNote: "3× Straw Dummy (Rank 1)",
+        },
         action: (ctx) => {
           ctx.unlockAction("defensive_slouch");
           ctx.enterArea("courtyard_drill");
@@ -374,11 +443,16 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "start_endless",
         label: "Spar in Endless Practice Yard (∞)",
         tone: "combat",
+        produces: {
+          entersAreaId: "endless_yard",
+          difficultyNote: "Endless sparring (Rank 1–2)",
+        },
         action: (ctx) => ctx.enterArea("endless_yard"),
       },
       {
-        id: "back_bedroom",
+        id: "courtyard_back_bedroom",
         label: "<= Retreat to Bedroom",
+        produces: { movesToSceneId: "bedroom" },
         action: (ctx) => ctx.moveToScene("bedroom"),
       },
     ],
