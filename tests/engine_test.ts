@@ -1,4 +1,5 @@
 import { createGameContent } from "../src/content/index.ts";
+import { collectDialogues, nar, npc } from "../src/engine/dialogueBuilder.ts";
 import { GameEngine } from "../src/engine/engine.ts";
 import { Registry } from "../src/engine/registry.ts";
 import { formatRequirementSpec, req } from "../src/engine/requirements.ts";
@@ -110,7 +111,7 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   engine.tick();
   expect(engine.activeDialogue === null, "not finished before 3s");
   engine.tick();
-  expect(locName() === "Steward's Courtyard", "location revealed after waking up");
+  expect(locName() === "Courtyard", "location revealed as Courtyard after waking up");
   expect(engine.player.revealedPanels.encounter === true, "top-center revealed");
   expect(engine.activeDialogue?.speaker === "Steward Hu", "Steward Hu speaking");
 
@@ -182,22 +183,91 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   const q = engine.getQuestState("tidy_courtyard");
   expect(q?.status === "active" && q.progress.sweep_courtyard === 3, "quest starts at 3/10");
 
-  // Servant's Room: Rest restores HP/energy faster; Rummage gives Quilted Blanket
+  // Servant's Room: continuous Rest restores HP/energy per tick & toggles off cleanly; Rummage gives Quilted Blanket
   engine.player.hp = 10;
   engine.player.energy = 50;
-  expect(engine.triggerChoice("ch0_rest"), "start Rest");
+  expect(engine.triggerChoice("ch0_rest"), "start continuous Rest");
+  expect(engine.activeTask?.continuous === true, "Rest runs as a continuous task");
   engine.tick();
   expect(engine.player.hp > 14, "Rest rapidly restores HP");
   expect(engine.player.energy > 60, "Rest rapidly restores Energy");
+  expect(engine.triggerChoice("ch0_rest"), "clicking active continuous Rest stops it");
+  expect(engine.activeTask === null, "continuous Rest stopped cleanly");
   expect(engine.triggerChoice("ch0_rummage_bed"), "rummage under bed");
   expect(engine.hasItem("thick_blanket", 1), "received Quilted Blanket");
 
-  // Step out to courtyard -> infinite 5s sweep completes quest at 10/10
+  // Step out to Courtyard -> Labor Hall is unlocked; Mu shows [?] while quest is active
+  const wealthBefore = engine.player.wealth;
   expect(engine.triggerChoice("ch0_out_courtyard"), "step out to courtyard");
   expect(engine.currentSceneId === "stewards_courtyard", "back in courtyard");
+  expect(engine.triggerChoice("ch0_to_labor_hall"), "enter Servant Labor Hall");
+  expect(engine.currentSceneId === "servant_labor_hall", "arrived at Servant Labor Hall");
+  const hallScene = engine.sceneQuestSystem.getCurrentScene();
+  const muChoice = hallScene.choices.find((c) => c.id === "ch0_hall_talk_mu");
+  assert(muChoice, "Mu choice exists in Labor Hall");
+  const muLabel = () => engine.getChoiceLabel(muChoice);
+  expect(muLabel() === "[?] Talk to Mu", "Mu shows [?] while sweeping quest is pending");
+
+  // Old Bai: drowsy filler without Plum Wine; gives hint when given 1x Plum Wine
+  expect(engine.triggerChoice("ch0_hall_talk_old_bai"), "talk to Old Bai without wine");
+  expect(engine.activeDialogue?.speaker === "Old Bai", "Old Bai speaking");
+  expect(!engine.activeDialogue?.choices, "no Plum Wine option without wine");
+  engine.giveItem("plum_wine", 1);
+  expect(engine.triggerChoice("ch0_hall_talk_old_bai"), "talk to Old Bai with Plum Wine");
+  const giveWineOpt = engine.activeDialogue?.choices?.find((c) => c.id === "give_plum_wine");
+  assert(giveWineOpt, "Give 1x Plum Wine option shown");
+  giveWineOpt.action(engine);
+  expect(!engine.hasItem("plum_wine", 1), "Plum Wine consumed");
+  expect(
+    engine.activeDialogue?.lines.some((l) => l.text.includes("introduce yourself in the Courtyard")),
+    "Old Bai drops default hint",
+  );
+
+  // Return to Courtyard -> sweep 7 more times (10/10) marks quest ready, auto-stops sweep, shows one-time description + unlocks Gossip
+  expect(engine.triggerChoice("ch0_hall_to_courtyard"), "return to Courtyard");
+  expect(!engine.triggerChoice("ch0_gossip"), "Gossip hidden before 10/10");
   expect(engine.triggerChoice("ch0_sweep_infinite"), "start infinite 5s sweep");
   for (let i = 0; i < 35; i++) engine.tick();
-  expect(engine.getQuestState("tidy_courtyard")?.status === "completed", "quest completes after 7 more sweeps (10/10)");
+  expect(engine.getQuestState("tidy_courtyard")?.status === "ready", "quest marks ready at 10/10");
+  expect(engine.activeTask === null, "sweeping stops automatically at 10/10");
+  expect(!engine.triggerChoice("ch0_sweep_infinite"), "sweeping unavailable once courtyard is 10/10");
+  const sweptDesc = typeof scene.description === "function" ? scene.description(engine) : scene.description;
+  expect(sweptDesc.startsWith("Courtyard swept!"), "one-time courtyard swept description shown");
+
+  // Gossip (5s infinite) cycles dialogue
+  expect(engine.triggerChoice("ch0_gossip"), "start Gossip");
+  for (let i = 0; i < 5; i++) engine.tick();
+  expect(engine.activeDialogue?.speaker === "Servant Chatter", "Gossip opens Servant Chatter dialogue");
+  engine.cancelTask();
+
+  // Turn in to Mu in Labor Hall -> [✓] badge, awards 10c, starts fasting_pills_delivery, unlocks Mortal Market
+  expect(engine.triggerChoice("ch0_to_labor_hall"), "head to Labor Hall to turn in");
+  expect(muLabel() === "[✓] Talk to Mu", "Mu shows [✓] when sweeping quest is complete/ready");
+  expect(engine.triggerChoice("ch0_hall_talk_mu"), "talk to Mu to turn in");
+  expect(engine.activeDialogue?.canEnd === true, "can END Mu conversation in Labor Hall");
+  const turnInOpt = engine.activeDialogue?.choices?.find((c) => c.id === "turn_in_tidy_courtyard");
+  assert(turnInOpt, "turn-in option shown");
+  turnInOpt.action(engine);
+  expect(engine.getQuestState("tidy_courtyard")?.status === "completed", "tidy_courtyard completed on turn-in");
+  expect(engine.player.wealth === wealthBefore + 10, "turn-in awards 10c");
+  expect(engine.getQuestState("fasting_pills_delivery")?.status === "active", "new fasting pills quest started");
+  expect(muLabel() === "[?] Talk to Mu", "Mu switches back to [?] for pending fasting pills quest");
+
+  // Return to Courtyard -> one-time description cleared, Mortal Market now reachable
+  expect(engine.triggerChoice("ch0_hall_to_courtyard"), "return to Courtyard");
+  const afterLeaveDesc = typeof scene.description === "function" ? scene.description(engine) : scene.description;
+  expect(!afterLeaveDesc.startsWith("Courtyard swept!"), "one-time notice cleared after leaving Courtyard");
+  expect(engine.triggerChoice("ch0_to_market"), "travel to Mortal Market");
+  expect(engine.currentSceneId === "mortal_market", "arrived at Mortal Market");
+  expect(engine.triggerChoice("ch0_market_to_courtyard"), "return from Mortal Market to Courtyard");
+
+  // After 'Bored already?' (ch0_sweep_3), discarding broomstick no longer triggers Mu's defiance dialogue
+  engine.closeDialogue();
+  const broomAfter = engine.inventory.find((i) => i.itemId === "broomstick");
+  assert(broomAfter, "still has broomstick");
+  expect(engine.discardItem(broomAfter.uid), "discard broomstick after ch0_sweep_3");
+  expect(engine.activeDialogue === null, "no defiance dialogue after 'Bored already?'");
+  expect(engine.currentSceneId === "stewards_courtyard", "not sent to *THWACK* after ch0_sweep_3");
 });
 
 Deno.test("Discarding broomstick triggers Mu defiance YES/NO and Sect Prison soft-lock easter egg", () => {
@@ -520,5 +590,88 @@ Deno.test("Deterministic Trials: grade mode awards single highest tier, applies 
   expect(
     engine2.player.derived.str === baseStr + 5,
     "permanent foundation modifier re-applied cleanly after save load",
+  );
+});
+
+Deno.test("DialogueDef: automatic [!] / [?] / [✓] quest badges and atomic EffectBlock execution", () => {
+  const pack = createGameContent();
+  pack.dialogues.register({
+    id: "test_elder_hub",
+    speaker: "Test Elder",
+    canEnd: true,
+    lines: [{ kind: "speech", text: "State your business." }],
+    options: [
+      {
+        id: "accept_fasting",
+        label: "Take the errand.",
+        showWhen: req.not(
+          req.any(
+            req.questActive("fasting_pills_delivery"),
+            req.questReady("fasting_pills_delivery"),
+            req.questDone("fasting_pills_delivery"),
+          ),
+        ),
+        effects: { startQuest: "fasting_pills_delivery" },
+      },
+    ],
+  });
+
+  const engine = new GameEngine(pack, { seed: 606 });
+  expect(
+    engine.getDialogueQuestBadge("test_elder_hub") === "[!] ",
+    "visible standalone startQuest option produces [!] badge automatically",
+  );
+
+  // Atomic cost check: spendWealth fails cleanly without granting item
+  expect(
+    !engine.executeEffects({
+      spendWealth: 999,
+      giveItems: [{ itemId: "honey_bun", amount: 1 }],
+    }),
+    "executeEffects aborts atomically when wealth is insufficient",
+  );
+  expect(!engine.hasItem("honey_bun", 1), "no partial item granted on failed spendWealth");
+});
+
+Deno.test("dialogueBuilder compiles nested multi-turn inline replies into flat DialogueDefs", () => {
+  const duan = npc("Apothecary Duan");
+  const defs = collectDialogues(
+    duan.beat("duan_test", [nar("Duan sorts dried herbs."), "Looking for fasting pills?"], {
+      options: [
+        {
+          id: "ask_why",
+          label: "Why are they late?",
+          reply: {
+            lines: "Bandits spooked the herb cart.",
+            options: [
+              {
+                id: "offer_help",
+                label: "I'll look into it.",
+                reply: "Much appreciated!",
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+
+  expect(defs.length === 3, `expected 3 compiled DialogueDefs, got ${defs.length}`);
+  const pack = createGameContent();
+  for (const d of defs) pack.dialogues.register(d);
+  const engine = new GameEngine(pack, { seed: 707 });
+
+  expect(engine.openDialogueDef("duan_test"), "opens root dialogue");
+  expect(engine.activeDialogue?.lines.length === 2, "narration + speech compiled");
+  const opt1 = engine.activeDialogue?.choices?.find((c) => c.id === "ask_why");
+  assert(opt1, "turn-1 option exists");
+  opt1.action(engine);
+  expect(engine.activeDialogue?.dialogueId === "duan_test__ask_why", "auto-generated turn-2 ID opened");
+  const opt2 = engine.activeDialogue?.choices?.find((c) => c.id === "offer_help");
+  assert(opt2, "nested turn-2 option exists");
+  opt2.action(engine);
+  expect(
+    engine.activeDialogue?.dialogueId === "duan_test__ask_why__offer_help",
+    "nested turn-3 reply opened cleanly",
   );
 });

@@ -6,6 +6,7 @@ import type { EngineContext, Requirement, RequirementSpec } from "./types.ts";
 export const req = {
   taskDone: (taskId: string, count = 1): Requirement => ({ kind: "taskDone", taskId, count }),
   questActive: (questId: string): Requirement => ({ kind: "questStatus", questId, status: "active" }),
+  questReady: (questId: string): Requirement => ({ kind: "questStatus", questId, status: "ready" }),
   questDone: (questId: string): Requirement => ({ kind: "questStatus", questId, status: "completed" }),
   dialogueSeen: (dialogueId: string): Requirement => ({ kind: "dialogueSeen", dialogueId }),
   trialPassed: (trialId: string, minTierId?: string): Requirement => ({
@@ -106,7 +107,9 @@ export function describeRequirement(r: Requirement, names: RequirementNameResolv
     case "taskDone":
       return r.count && r.count > 1 ? `Complete ${r.taskId} (${r.count}x)` : `Complete ${r.taskId}`;
     case "questStatus":
-      return `${r.status === "completed" ? "Complete" : "Start"} '${names.questName(r.questId)}'`;
+      return `${
+        r.status === "completed" ? "Complete" : r.status === "ready" ? "Finish" : "Start"
+      } '${names.questName(r.questId)}'`;
     case "dialogueSeen":
       return `Heard '${r.dialogueId}'`;
     case "trialCompleted":

@@ -63,7 +63,7 @@ export class CenterPanel {
   updateTaskProgress(): void {
     if (this.activeTab !== "scene") return;
     const task = this.engine.activeTask;
-    if (!task || !this.activeFillEl || !this.activeMetaEl) return;
+    if (!task || task.continuous || !this.activeFillEl || !this.activeMetaEl) return;
 
     const pct = Math.max(0, Math.min(100, (task.elapsedMs / task.durationMs) * 100));
     this.activeFillEl.style.width = `${pct.toFixed(1)}%`;
@@ -109,7 +109,7 @@ export class CenterPanel {
         const vis = this.engine.isChoiceVisible(c);
         if (!vis) return `${c.id}:0`;
         const enCheck = this.engine.evaluateChoiceEnabled(c);
-        const lbl = typeof c.label === "function" ? c.label(this.engine) : c.label;
+        const lbl = this.engine.getChoiceLabel(c);
         return `${c.id}:1:${enCheck.enabled ? 1 : 0}:${enCheck.reason ?? ""}:${lbl}`;
       });
       return `scene|${scene.id}|${desc}|${taskSig}|${choiceSigs.join(",")}`;
@@ -223,19 +223,24 @@ export class CenterPanel {
       const btn = document.createElement("button");
       btn.className = `choice-btn ${choice.tone ? `tone-${choice.tone}` : ""} ${
         isRunning ? "is-running" : isPaused ? "is-paused" : ""
-      }`;
+      } ${isRunning && choice.continuous ? "is-continuous" : ""}`;
       btn.disabled = !enabled;
 
-      const labelText = typeof choice.label === "function" ? choice.label(this.engine) : choice.label;
+      const labelText = this.engine.getChoiceLabel(choice);
       const disabledHint = !enabled && enCheck.reason ? ` (${enCheck.reason})` : "";
 
       if (isThisTask && activeTask) {
-        const pct = Math.max(0, Math.min(100, (activeTask.elapsedMs / activeTask.durationMs) * 100));
         const fill = document.createElement("div");
-        fill.className = "choice-btn-fill";
-        fill.style.width = `${pct.toFixed(1)}%`;
+        if (activeTask.continuous) {
+          fill.className = "choice-btn-fill is-continuous";
+          fill.style.width = "100%";
+        } else {
+          const pct = Math.max(0, Math.min(100, (activeTask.elapsedMs / activeTask.durationMs) * 100));
+          fill.className = "choice-btn-fill";
+          fill.style.width = `${pct.toFixed(1)}%`;
+          this.activeFillEl = fill;
+        }
         btn.appendChild(fill);
-        this.activeFillEl = fill;
       }
 
       const contentSpan = document.createElement("span");
@@ -244,7 +249,12 @@ export class CenterPanel {
       textSpan.textContent = labelText + disabledHint;
       contentSpan.appendChild(textSpan);
 
-      if (choice.durationSec && choice.durationSec > 0) {
+      if (choice.continuous) {
+        const meta = document.createElement("span");
+        meta.className = "choice-meta";
+        meta.textContent = isRunning ? "[stop]" : "∞";
+        contentSpan.appendChild(meta);
+      } else if (choice.durationSec && choice.durationSec > 0) {
         const meta = document.createElement("span");
         meta.className = "choice-meta";
         if (isThisTask && activeTask) {
@@ -374,7 +384,11 @@ export class CenterPanel {
       const def = this.engine.content.quests.get(st.id);
       if (!def) continue;
       const block = document.createElement("div");
-      block.className = "quest-block";
+      block.className = st.status === "completed"
+        ? "quest-block quest-done"
+        : st.status === "ready"
+        ? "quest-block quest-ready"
+        : "quest-block";
 
       const objHtml = def.objectives
         .map((o) => {
@@ -383,10 +397,17 @@ export class CenterPanel {
         })
         .join("");
 
+      const statusClass = st.status === "completed"
+        ? "quest-status-done"
+        : st.status === "ready"
+        ? "quest-status-ready"
+        : "quest-status-active";
+      const statusText = st.status === "ready" ? "ready to turn in" : st.status;
+
       block.innerHTML =
         `<div class="quest-head">` +
         `<span>${escapeHtml(def.name)}</span>` +
-        `<span class="${st.status === "completed" ? "quest-status-done" : "quest-status-active"}">[${st.status}]</span>` +
+        `<span class="${statusClass}">[${statusText}]</span>` +
         `</div>` +
         `<div class="muted">${escapeHtml(def.description)}</div>` +
         objHtml +

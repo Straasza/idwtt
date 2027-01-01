@@ -69,12 +69,20 @@ Favor scannable 1-line strips over tall "SaaS cards" with inline buttons:
 
 ---
 
-## 6. Panel Roles & Desktop-First Architecture
+## 6. Panel Roles, Narrative Framing & Desktop-First Architecture
 
-- **Top-Center (Active Encounter):** Shared slot for **Combat** (Cinnabar `#8c2a37` plaque) and **NPC Dialogue** (Deep Jade `#3d757a` plaque); blank when idle. Keeps Bottom-Center, Inventory, and Stats visible during conversations.
-- **Bottom-Center (World & Tabs):** Current location, activities/tasks, and progressive tabs (`world / skills / actions / journal / settings`).
-- Design density and panel proportions for desktop first, anchored via CSS Grid named areas (`classic` and `stats-right` presets in `style.css`).
-- Preserve clean responsive stacking below `980px` and ensure core actions never require hover alone (clicking a row acts; hover-only affordances like tooltips/discard can gain touch-friendly equivalents in a dedicated mobile pass).
+- **Top-Center (Active Entity — "Who is in front of you"):**
+  - Shared slot for **Combat** (Cinnabar `#8c2a37` plaque) and **NPC Dialogue** (Deep Jade `#3d757a` plaque); blank when no specific person, crowd, or enemy has your focus.
+  - Owns the active speaker's speech (`"..."`), stage directions performed by the **active speaker** (`*Mu turns toward the yard...*`, `*Old Bai is hunched over...*`), and **instant** conversational replies or item handovers (`> YES`, `> I finished sweeping`, `> *Give 1x Plum Wine*`).
+- **Bottom-Center (Place & World State — "Where you are & what you can do"):**
+  - Owns ambient room prose, speakerless situational/event beats (`.. zzz...`, `*THWACK*`, one-time world changes like `"Courtyard swept!..."`), progressive tabs (`world / skills / actions / journal / settings`), and every action that **starts an interaction, takes time, or changes location/activity** (`Talk to <NPC>`, `=> Follow Mu`, `Sweep`, `Rest`, `Gossip`, `=> Travel`).
+- **Tie-breaker rules (default unless explicitly overridden):**
+  1. *Duration bar or location/activity change?* → **Bottom-Center**, even when reacting to dialogue (e.g., `=> Follow Mu`).
+  2. *Instant verbal reply or item handover to the active speaker?* → **Top-Center** dialogue option.
+  3. *Background NPC doing something while someone else is speaking?* → **Bottom-Center** observation (e.g., Mu glaring while Steward Hu speaks).
+  4. *Never duplicate narrative across both boxes on the same beat* (leave Bottom-Center description blank `""` when Top-Center carries the beat).
+- **Layout:** Design density and panel proportions for desktop first, anchored via CSS Grid named areas (`classic` and `stats-right` presets in `style.css`).
+- **Mobile readiness:** Preserve clean responsive stacking below `980px` and ensure core actions never require hover alone (clicking a row acts; hover-only affordances like tooltips/discard can gain touch-friendly equivalents in a dedicated mobile pass).
 
 ---
 

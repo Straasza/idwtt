@@ -1,6 +1,7 @@
 import type { EventBus } from "./events.ts";
 import type {
   AreaDef,
+  DialogueDef,
   EnemyDef,
   EngineContext,
   EngineRules,
@@ -76,6 +77,7 @@ export interface ContentPack {
   enemies: Registry<EnemyDef>;
   areas: Registry<AreaDef>;
   scenes: Registry<SceneDef>;
+  dialogues: Registry<DialogueDef>;
   quests: Registry<QuestDef>;
   trials: Registry<TrialDef>;
   actions: Registry<ToggleActionDef>;

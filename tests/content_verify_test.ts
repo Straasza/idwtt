@@ -96,3 +96,33 @@ Deno.test("Verifier flags impossible-to-pass Trials and broken Requirement refer
     "verifier catches Trial whose max achievable score < minPassPct",
   );
 });
+
+Deno.test("Verifier catches broken DialogueDef option effects and unknown openDialogue targets", () => {
+  const pack = createGameContent();
+  pack.dialogues.register({
+    id: "broken_npc_hub",
+    speaker: "Broken NPC",
+    lines: [{ kind: "speech", text: "Hi." }],
+    options: [
+      {
+        id: "bad_branch",
+        label: "Broken",
+        effects: {
+          openDialogue: "nonexistent_dialogue",
+          startQuest: "nonexistent_quest",
+        },
+      },
+    ],
+  });
+
+  const issues = verifyContentPack(pack);
+  const errors = issues.filter((i) => i.severity === "error");
+  assert(
+    errors.some((e) => e.message.includes("nonexistent_dialogue")),
+    "verifier catches missing DialogueDef ID in option effects",
+  );
+  assert(
+    errors.some((e) => e.message.includes("nonexistent_quest")),
+    "verifier catches missing QuestDef ID in option effects",
+  );
+});

@@ -455,8 +455,8 @@ function getFilteredGraph() {
 function computeLayout(nodes, edges) {
   const NODE_W = 204;
   const NODE_H = 56;
-  const COL_GAP = 86;
-  const ROW_GAP = 26;
+  const COL_GAP = 132;
+  const ROW_GAP = 28;
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   // Forward edges used for topological layering (ignore return travel & live_req cycles)
@@ -743,7 +743,8 @@ function renderGraph(autoFit = false) {
   const vp = svgEl("g", { id: "viewport" });
   const edgeLayer = svgEl("g");
   const nodeLayer = svgEl("g");
-  vp.append(edgeLayer, nodeLayer);
+  const edgeLabelLayer = svgEl("g");
+  vp.append(edgeLayer, nodeLayer, edgeLabelLayer);
   svg.appendChild(vp);
 
   // Draw edges
@@ -816,9 +817,13 @@ function renderGraph(autoFit = false) {
     g.appendChild(svgEl("path", pathAttrs));
 
     if (e.label) {
-      const txt = truncate(e.label, 28);
-      const pillW = Math.max(36, txt.length * 6.2 + 10);
-      g.appendChild(svgEl("rect", {
+      const txt = truncate(e.label, 22);
+      const pillW = Math.max(36, txt.length * 5.8 + 10);
+      const lg = svgEl("g", { class: "edge-group", style: "pointer-events:none" });
+      if (activeSet && !(activeSet.has(e.from) && activeSet.has(e.to))) {
+        lg.classList.add("dimmed");
+      }
+      lg.appendChild(svgEl("rect", {
         x: lx - pillW / 2,
         y: ly - 8,
         width: pillW,
@@ -827,7 +832,8 @@ function renderGraph(autoFit = false) {
       }));
       const t = svgEl("text", { x: lx, y: ly, class: "edge-label" });
       t.textContent = txt;
-      g.appendChild(t);
+      lg.appendChild(t);
+      edgeLabelLayer.appendChild(lg);
     }
 
     edgeLayer.appendChild(g);

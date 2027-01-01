@@ -155,7 +155,7 @@ export interface RevealedPanels {
 
 export interface DialogueLine {
   text: string;
-  kind: "speech" | "narration";
+  kind: "speech" | "narration" | "mixed";
 }
 
 export interface DialogueOption {
@@ -166,10 +166,80 @@ export interface DialogueOption {
 }
 
 export interface ActiveDialogue {
+  dialogueId?: string;
   speaker: string;
   lines: DialogueLine[];
   canEnd: boolean;
   choices?: DialogueOption[];
+}
+
+export interface ItemStackSpec {
+  itemId: string;
+  amount?: number;
+}
+
+/**
+ * Single-source-of-truth executable progression effects shared by SceneChoice,
+ * DialogueChoiceDef, `engine.ts`, `verifier.ts`, and `graph.ts`.
+ */
+export interface EffectBlock {
+  moveToScene?: string | { sceneId: string; keepDialogue?: boolean };
+  giveItems?: ItemStackSpec[];
+  removeItems?: ItemStackSpec[];
+  giveWealth?: number;
+  spendWealth?: number;
+  startQuest?: string | { questId: string; initialProgress?: Record<string, number> };
+  completeQuest?: string;
+  enterArea?: string;
+  /** Opens a registered DialogueDef by ID. */
+  openDialogue?: string;
+  closeDialogue?: boolean;
+  attemptTrial?: string;
+  unlockAction?: string;
+  log?: { text: string; tone?: LogTone };
+  /** Optional combat/progression annotation for the dev state-graph visualizer. */
+  difficultyNote?: string;
+}
+
+export interface DialogueVariant {
+  /** First matching variant selects the greeting lines (omit for fallback). */
+  when?: Requirement;
+  lines: DialogueLine[];
+}
+
+export interface DialogueChoiceDef {
+  id: string;
+  label: string;
+  tone?: "default" | "danger";
+  showWhen?: Requirement;
+  hideWhen?: Requirement;
+  require?: RequirementSpec[];
+  effects?: EffectBlock;
+  /** Optional TypeScript escape hatch for dynamic/custom logic after `effects`. */
+  action?: (ctx: EngineContext) => void;
+}
+
+/**
+ * Declarative NPC dialogue node/hub stored in `ContentPack.dialogues`.
+ * Executed by `engine.openDialogueDef(id)` and inspected directly by `verifier.ts` & `graph.ts`.
+ */
+export interface DialogueDef {
+  id: string;
+  speaker: string;
+  /** Cosmetic NPC dialogue can be filtered out in the dev state-graph visualizer. */
+  cosmetic?: boolean;
+  /** Whether the player can dismiss with END (default true). */
+  canEnd?: boolean;
+  /** Append lines when same speaker is already open (default true). */
+  appendIfSameSpeaker?: boolean;
+  /** Static lines for simple beats. */
+  lines?: DialogueLine[];
+  /** State-gated greeting variants (first match wins). */
+  variants?: DialogueVariant[];
+  /** Dynamic line generator escape hatch (e.g. seeded random gossip, contextual hints). */
+  dynamicLines?: (ctx: EngineContext) => DialogueLine[];
+  /** Declarative branching dialogue options. */
+  options?: DialogueChoiceDef[];
 }
 
 export interface ActiveTask {
@@ -179,14 +249,18 @@ export interface ActiveTask {
   durationMs: number;
   elapsedMs: number;
   repeatable: boolean;
+  /** Continuous toggle task (runs every simulation tick until stopped; no countdown timer). */
+  continuous?: boolean;
   paused: boolean;
 }
 
 export type RequirementDisplayMode = "explicit" | "masked" | "hidden";
 
+export type QuestStatus = "active" | "ready" | "completed";
+
 export type Requirement =
   | { kind: "taskDone"; taskId: string; count?: number }
-  | { kind: "questStatus"; questId: string; status: "active" | "completed" }
+  | { kind: "questStatus"; questId: string; status: QuestStatus }
   | { kind: "dialogueSeen"; dialogueId: string }
   | { kind: "trialCompleted"; trialId: string; tierId?: string }
   | { kind: "skillLevel"; skillId: string; level: number }
@@ -266,25 +340,11 @@ export interface TrialEvaluation {
   completed: TrialCompletionRecord | null;
 }
 
-/** Optional declarative outcomes metadata on a SceneChoice for verification & graph visualization. */
-export interface ChoiceProduces {
-  dialogueId?: string;
-  dialogueSpeaker?: string;
-  /** Cosmetic NPC chats can be filtered out in the dev graph viewer. */
-  dialogueCosmetic?: boolean;
-  grantsItems?: string[];
-  startsQuestId?: string;
-  movesToSceneId?: string;
-  entersAreaId?: string;
-  attemptsTrialId?: string;
-  difficultyNote?: string;
-}
-
 /** Extra reactive graph edge (e.g. ContentPack.setup event hooks like discarding an item). */
 export interface GraphHookEdge {
   fromKind: "item" | "task" | "scene" | "quest" | "trial" | "area";
   fromId: string;
-  toKind: "scene" | "dialogue" | "quest" | "trial";
+  toKind: "scene" | "task" | "dialogue" | "quest" | "trial";
   toId: string;
   label: string;
   dashed?: boolean;
@@ -530,12 +590,16 @@ export interface CombatState {
 export interface SceneChoice {
   id: string;
   label: string | ((ctx: EngineContext) => string);
+  /** Optional static display label for the dev state-graph visualizer when label is dynamic. */
+  graphLabel?: string;
   description?: string;
   tone?: "default" | "combat" | "rest" | "dialogue" | "quest" | "danger";
   /** Optional timed task duration in seconds (0 or omitted = instant action). */
   durationSec?: number;
   /** When true on a timed task, repeats automatically until stopped or unavailable. */
   repeatable?: boolean;
+  /** When true, runs continuously on every simulation tick until clicked again to stop (no timer). */
+  continuous?: boolean;
   /** When true, hides automatically once completed once (equivalent to hideWhen: taskDone(id)). */
   finite?: boolean;
   /** Declarative visibility gate (evaluated before showing choice). */
@@ -544,12 +608,15 @@ export interface SceneChoice {
   hideWhen?: Requirement;
   /** Declarative hard usability requirements (greyed-out if unmet). */
   require?: RequirementSpec[];
-  /** Declarative outcomes metadata for static verification and the dev state-graph visualizer. */
-  produces?: ChoiceProduces;
+  /** When true on a choice opening a DialogueDef, prepends `[✓]` / `[!]` / `[?]` quest status badges. */
+  showQuestBadge?: boolean;
+  /** Declarative progression effects executed by the engine and inspected by verifier & graph. */
+  effects?: EffectBlock;
   visible?: (ctx: EngineContext) => boolean;
   enabled?: (ctx: EngineContext) => boolean;
   disabledReason?: string | ((ctx: EngineContext) => string);
-  action: (ctx: EngineContext) => void;
+  /** Optional custom TypeScript callback executed after `effects`. */
+  action?: (ctx: EngineContext) => void;
 }
 
 export interface SceneDef {
@@ -586,12 +653,15 @@ export interface QuestDef {
   giver?: string;
   objectives: QuestObjectiveDef[];
   rewardSummary: string;
+  /** When true, meeting all objectives marks the quest "ready" instead of auto-completing until turned in. */
+  manualTurnIn?: boolean;
+  onReady?: (ctx: EngineContext) => void;
   onComplete?: (ctx: EngineContext) => void;
 }
 
 export interface QuestState {
   id: string;
-  status: "active" | "completed";
+  status: QuestStatus;
   progress: Record<string, number>;
 }
 
@@ -693,6 +763,7 @@ export interface GameEvents {
   itemEquipped: { itemId: string; slot: EquipSlot };
   sceneEntered: { sceneId: string; fromSceneId: string | null };
   questStarted: { questId: string };
+  questReady: { questId: string };
   questCompleted: { questId: string };
   trialCompleted: {
     trialId: string;
@@ -789,13 +860,23 @@ export interface EngineContext {
   readonly effects: readonly ActiveEffect[];
   readonly activeActionId: string | null;
   log(text: string, tone?: LogTone, isCombat?: boolean): void;
+  random(): number;
   openDialogue(
     speaker: string,
     text: string,
     canEnd?: boolean,
     narration?: string,
-    options?: { dialogueId?: string; appendIfSameSpeaker?: boolean; choices?: DialogueOption[] },
+    options?: {
+      dialogueId?: string;
+      appendIfSameSpeaker?: boolean;
+      choices?: DialogueOption[];
+      lines?: DialogueLine[];
+    },
   ): void;
+  openDialogueDef(dialogueId: string): boolean;
+  executeEffects(effects: EffectBlock): boolean;
+  getDialogueQuestBadge(dialogueId: string): string;
+  getChoiceLabel(choice: SceneChoice): string;
   closeDialogue(): void;
   evaluateRequirement(r: Requirement): boolean;
   evaluateTrial(trialId: string): TrialEvaluation | null;
@@ -832,6 +913,7 @@ export interface EngineContext {
   enterArea(areaId: string): boolean;
   retreatFromCombat(): void;
   startQuest(questId: string, initialProgress?: Record<string, number>): boolean;
+  completeQuest(questId: string): boolean;
   getQuestState(questId: string): QuestState | undefined;
   setFlag(key: string, value: boolean | number | string): void;
   getFlag(key: string, fallback: boolean): boolean;

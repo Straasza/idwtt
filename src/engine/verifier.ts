@@ -1,6 +1,6 @@
-import { buildStateGraph } from "./graph.ts";
+import { buildStateGraph, getMoveTargetId, getStartQuestId } from "./graph.ts";
 import type { ContentPack } from "./registry.ts";
-import type { Requirement } from "./types.ts";
+import type { EffectBlock, Requirement } from "./types.ts";
 
 export interface VerificationIssue {
   severity: "error" | "warning";
@@ -10,7 +10,8 @@ export interface VerificationIssue {
 
 /**
  * Static content integrity & state-graph DAG verifier (inspired by YAIR's verifier.js).
- * Run in `deno test` so broken references, invalid Trials, and progression cycles fail immediately.
+ * Validates every Registry reference, Requirement, EffectBlock, DialogueDef, TrialDef,
+ * and progression DAG acyclicity/reachability.
  */
 export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
   const issues: VerificationIssue[] = [];
@@ -99,9 +100,8 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
     }
   }
 
-  // Collect all choice IDs (checking global uniqueness) and declared dialogue IDs.
-  const choiceIds = new Map<string, string>(); // choiceId -> sceneId
-  const declaredDialogueIds = new Set<string>();
+  // Collect all choice IDs (enforcing global uniqueness across scenes).
+  const choiceIds = new Map<string, string>();
   for (const scene of pack.scenes.all()) {
     for (const choice of scene.choices) {
       const existingScene = choiceIds.get(choice.id);
@@ -112,9 +112,6 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
         );
       } else {
         choiceIds.set(choice.id, scene.id);
-      }
-      if (choice.produces?.dialogueId) {
-        declaredDialogueIds.add(choice.produces.dialogueId);
       }
     }
   }
@@ -133,8 +130,8 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
         }
         break;
       case "dialogueSeen":
-        if (!declaredDialogueIds.has(r.dialogueId)) {
-          warn(path, `Requirement references dialogueId "${r.dialogueId}" not declared in any choice.produces.`);
+        if (!pack.dialogues.has(r.dialogueId)) {
+          err(path, `Requirement references unknown dialogueId "${r.dialogueId}".`);
         }
         break;
       case "trialCompleted": {
@@ -181,7 +178,44 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
     }
   };
 
-  // Validate Scene choices (requirements + produces metadata)
+  const checkEffects = (effects: EffectBlock | undefined, path: string): void => {
+    if (!effects) return;
+    const moveId = getMoveTargetId(effects);
+    if (moveId && !pack.scenes.has(moveId)) {
+      err(`${path}.moveToScene`, `Scene "${moveId}" does not exist.`);
+    }
+    for (const spec of effects.giveItems ?? []) {
+      if (!pack.items.has(spec.itemId)) {
+        err(`${path}.giveItems`, `Item "${spec.itemId}" does not exist.`);
+      }
+    }
+    for (const spec of effects.removeItems ?? []) {
+      if (!pack.items.has(spec.itemId)) {
+        err(`${path}.removeItems`, `Item "${spec.itemId}" does not exist.`);
+      }
+    }
+    const startQ = getStartQuestId(effects);
+    if (startQ && !pack.quests.has(startQ)) {
+      err(`${path}.startQuest`, `Quest "${startQ}" does not exist.`);
+    }
+    if (effects.completeQuest && !pack.quests.has(effects.completeQuest)) {
+      err(`${path}.completeQuest`, `Quest "${effects.completeQuest}" does not exist.`);
+    }
+    if (effects.enterArea && !pack.areas.has(effects.enterArea)) {
+      err(`${path}.enterArea`, `Area "${effects.enterArea}" does not exist.`);
+    }
+    if (effects.openDialogue && !pack.dialogues.has(effects.openDialogue)) {
+      err(`${path}.openDialogue`, `Dialogue "${effects.openDialogue}" does not exist.`);
+    }
+    if (effects.attemptTrial && !pack.trials.has(effects.attemptTrial)) {
+      err(`${path}.attemptTrial`, `Trial "${effects.attemptTrial}" does not exist.`);
+    }
+    if (effects.unlockAction && !pack.actions.has(effects.unlockAction)) {
+      err(`${path}.unlockAction`, `Action "${effects.unlockAction}" does not exist.`);
+    }
+  };
+
+  // Validate Scene choices (requirements + executable effects)
   for (const scene of pack.scenes.all()) {
     for (const choice of scene.choices) {
       const basePath = `scenes.${scene.id}.choices.${choice.id}`;
@@ -190,27 +224,36 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
       for (const spec of choice.require ?? []) {
         checkRequirement(spec.req, `${basePath}.require`);
       }
+      checkEffects(choice.effects, `${basePath}.effects`);
+    }
+  }
 
-      const p = choice.produces;
-      if (p) {
-        for (const itemId of p.grantsItems ?? []) {
-          if (!pack.items.has(itemId)) {
-            err(`${basePath}.produces.grantsItems`, `Item "${itemId}" does not exist.`);
-          }
-        }
-        if (p.startsQuestId && !pack.quests.has(p.startsQuestId)) {
-          err(`${basePath}.produces.startsQuestId`, `Quest "${p.startsQuestId}" does not exist.`);
-        }
-        if (p.movesToSceneId && !pack.scenes.has(p.movesToSceneId)) {
-          err(`${basePath}.produces.movesToSceneId`, `Scene "${p.movesToSceneId}" does not exist.`);
-        }
-        if (p.entersAreaId && !pack.areas.has(p.entersAreaId)) {
-          err(`${basePath}.produces.entersAreaId`, `Area "${p.entersAreaId}" does not exist.`);
-        }
-        if (p.attemptsTrialId && !pack.trials.has(p.attemptsTrialId)) {
-          err(`${basePath}.produces.attemptsTrialId`, `Trial "${p.attemptsTrialId}" does not exist.`);
-        }
+  // Validate DialogueDefs (variants, options, requirements, executable effects)
+  for (const dialogue of pack.dialogues.all()) {
+    const basePath = `dialogues.${dialogue.id}`;
+    if (
+      !dialogue.dynamicLines &&
+      (!dialogue.lines || dialogue.lines.length === 0) &&
+      (!dialogue.variants || dialogue.variants.length === 0)
+    ) {
+      warn(basePath, `Dialogue "${dialogue.id}" defines no lines, variants, or dynamicLines.`);
+    }
+    for (let i = 0; i < (dialogue.variants?.length ?? 0); i++) {
+      checkRequirement(dialogue.variants![i]!.when, `${basePath}.variants[${i}].when`);
+    }
+    const optIds = new Set<string>();
+    for (const opt of dialogue.options ?? []) {
+      const optPath = `${basePath}.options.${opt.id}`;
+      if (optIds.has(opt.id)) {
+        err(optPath, `Duplicate option ID "${opt.id}" inside dialogue "${dialogue.id}".`);
       }
+      optIds.add(opt.id);
+      checkRequirement(opt.showWhen, `${optPath}.showWhen`);
+      checkRequirement(opt.hideWhen, `${optPath}.hideWhen`);
+      for (const spec of opt.require ?? []) {
+        checkRequirement(spec.req, `${optPath}.require`);
+      }
+      checkEffects(opt.effects, `${optPath}.effects`);
     }
   }
 
@@ -278,7 +321,7 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
         (kind === "trial" && pack.trials.has(id)) ||
         (kind === "area" && pack.areas.has(id)) ||
         (kind === "item" && pack.items.has(id)) ||
-        (kind === "dialogue" && declaredDialogueIds.has(id));
+        (kind === "dialogue" && pack.dialogues.has(id));
       if (!ok) {
         err(`graphHooks.${role}`, `Graph hook references unknown ${kind} "${id}".`);
       }

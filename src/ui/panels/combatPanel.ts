@@ -152,7 +152,12 @@ export class CombatPanel {
       for (const line of dialogue.lines) {
         const lineEl = document.createElement("div");
         lineEl.className = line.kind === "narration" ? "dialogue-line dialogue-narration" : "dialogue-line";
-        lineEl.textContent = line.kind === "speech" ? `"${line.text}"` : line.text;
+        const rawText = line.kind === "speech"
+          ? `"${line.text}"`
+          : line.kind === "narration"
+          ? `*${line.text}*`
+          : line.text;
+        this.appendFormattedText(lineEl, rawText);
         body.appendChild(lineEl);
       }
       this.root.appendChild(body);
@@ -168,7 +173,8 @@ export class CombatPanel {
           optList.appendChild(btn);
         }
         this.root.appendChild(optList);
-      } else if (dialogue.canEnd) {
+      }
+      if (dialogue.canEnd) {
         const controls = document.createElement("div");
         controls.className = "dialogue-controls";
         const endBtn = document.createElement("button");
@@ -205,5 +211,20 @@ export class CombatPanel {
     banner.className = "area-banner";
     banner.innerHTML = `<span>Area: ${escapeHtml(areaName)}</span><span></span>`;
     this.root.appendChild(banner);
+  }
+
+  /** Safely renders inline `**bold**` segments into DOM nodes (zero raw HTML injection). */
+  private appendFormattedText(target: HTMLElement, text: string): void {
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    for (const part of parts) {
+      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+        const strong = document.createElement("strong");
+        strong.className = "dialogue-bold";
+        strong.textContent = part.slice(2, -2);
+        target.appendChild(strong);
+      } else if (part.length > 0) {
+        target.appendChild(document.createTextNode(part));
+      }
+    }
   }
 }

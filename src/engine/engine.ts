@@ -21,7 +21,10 @@ import {
   type ActiveEffect,
   type ActiveTask,
   type CombatState,
+  type DialogueChoiceDef,
+  type DialogueLine,
   type DialogueOption,
+  type EffectBlock,
   type EngineContext,
   type EquipSlot,
   type GameEvents,
@@ -319,7 +322,25 @@ export class GameEngine implements EngineContext {
     // Status effect ticks.
     this.effectSystem.tick(this);
 
-    // Combat round OR idle tick (actively running a timed task is not idle).
+    // Continuous task tick (runs once per simulation tick while active).
+    if (this.activeTask && this.activeTask.continuous && !this.activeTask.paused) {
+      const taskChoice = scene.choices.find((c) => c.id === this.activeTask?.choiceId);
+      if (
+        this.activeTask.sceneId !== scene.id ||
+        !taskChoice ||
+        !this.isChoiceVisible(taskChoice) ||
+        !this.evaluateChoiceEnabled(taskChoice).enabled
+      ) {
+        this.activeTask = null;
+      } else {
+        this.player.completedTasks[taskChoice.id] =
+          (this.player.completedTasks[taskChoice.id] ?? 0) + 1;
+        this.executeChoiceOutcome(taskChoice);
+        this.events.emit("taskCompleted", { sceneId: scene.id, choiceId: taskChoice.id });
+      }
+    }
+
+    // Combat round OR idle tick (actively running a timed or continuous task is not idle).
     const isDoingTask = this.activeTask !== null && !this.activeTask.paused;
     if (this.combatSystem.state.active) {
       this.combatSystem.stepRound(this.player, this);
@@ -589,12 +610,21 @@ export class GameEngine implements EngineContext {
     return true;
   }
 
+  random(): number {
+    return this.rng.next();
+  }
+
   openDialogue(
     speaker: string,
     text: string,
     canEnd = true,
     narration?: string,
-    options: { dialogueId?: string; appendIfSameSpeaker?: boolean; choices?: DialogueOption[] } = {},
+    options: {
+      dialogueId?: string;
+      appendIfSameSpeaker?: boolean;
+      choices?: DialogueOption[];
+      lines?: DialogueLine[];
+    } = {},
   ): void {
     if (this.combat.active) {
       this.combatSystem.reset();
@@ -605,10 +635,12 @@ export class GameEngine implements EngineContext {
       this.player.seenDialogues.push(options.dialogueId);
     }
 
-    const newLines = [
-      { text, kind: "speech" as const },
-      ...(narration ? [{ text: narration, kind: "narration" as const }] : []),
-    ];
+    const newLines: DialogueLine[] = options.lines && options.lines.length > 0
+      ? options.lines.map((l) => ({ ...l }))
+      : [
+        ...(text ? [{ text, kind: "speech" as const }] : []),
+        ...(narration ? [{ text: narration, kind: "narration" as const }] : []),
+      ];
 
     const shouldAppend =
       (options.appendIfSameSpeaker ?? true) &&
@@ -616,11 +648,13 @@ export class GameEngine implements EngineContext {
       this.activeDialogue.speaker === speaker;
 
     if (shouldAppend && this.activeDialogue) {
+      if (options.dialogueId) this.activeDialogue.dialogueId = options.dialogueId;
       this.activeDialogue.lines = [...this.activeDialogue.lines, ...newLines];
       this.activeDialogue.canEnd = canEnd;
       this.activeDialogue.choices = options.choices;
     } else {
       this.activeDialogue = {
+        ...(options.dialogueId ? { dialogueId: options.dialogueId } : {}),
         speaker,
         lines: newLines,
         canEnd,
@@ -628,8 +662,153 @@ export class GameEngine implements EngineContext {
       };
     }
 
-    this.log(`${speaker}: "${text}"`, "info");
+    const logText = newLines
+      .map((l) => (l.kind === "speech" ? `"${l.text}"` : l.kind === "narration" ? `*${l.text}*` : l.text))
+      .join(" ");
+    this.log(`${speaker}: ${logText}`, "info");
     this.events.emit("stateChanged", { reason: "dialogue" });
+  }
+
+  private isDialogueOptionVisible(opt: DialogueChoiceDef): boolean {
+    if (opt.showWhen && !evalReq(opt.showWhen, this)) return false;
+    if (opt.hideWhen && evalReq(opt.hideWhen, this)) return false;
+    if (opt.require && !evaluateRequirementSpecs(opt.require, this).passed) return false;
+    return true;
+  }
+
+  openDialogueDef(dialogueId: string): boolean {
+    const def = this.content.dialogues.get(dialogueId);
+    if (!def) return false;
+
+    let lines: DialogueLine[] = [];
+    if (def.dynamicLines) {
+      lines = def.dynamicLines(this);
+    } else if (def.variants && def.variants.length > 0) {
+      const matched = def.variants.find((v) => !v.when || evalReq(v.when, this));
+      lines = matched ? matched.lines : [];
+    } else if (def.lines) {
+      lines = def.lines;
+    }
+
+    const visibleOpts = (def.options ?? []).filter((opt) => this.isDialogueOptionVisible(opt));
+    const choices: DialogueOption[] = visibleOpts.map((opt) => ({
+      id: opt.id,
+      label: opt.label,
+      ...(opt.tone ? { tone: opt.tone } : {}),
+      action: () => {
+        if (opt.effects && !this.executeEffects(opt.effects)) return;
+        opt.action?.(this);
+      },
+    }));
+
+    this.openDialogue(def.speaker, "", def.canEnd ?? true, undefined, {
+      dialogueId: def.id,
+      appendIfSameSpeaker: def.appendIfSameSpeaker ?? true,
+      lines,
+      ...(choices.length > 0 ? { choices } : {}),
+    });
+    return true;
+  }
+
+  executeEffects(effects: EffectBlock): boolean {
+    // Atomic pre-checks for costs so partial effects never apply on insufficient funds/items.
+    if (effects.spendWealth !== undefined && this.player.wealth < effects.spendWealth) {
+      return false;
+    }
+    for (const spec of effects.removeItems ?? []) {
+      if (!this.hasItem(spec.itemId, spec.amount ?? 1)) return false;
+    }
+
+    if (effects.spendWealth !== undefined && effects.spendWealth > 0) {
+      this.spendWealth(effects.spendWealth);
+    }
+    for (const spec of effects.removeItems ?? []) {
+      this.removeItem(spec.itemId, spec.amount ?? 1);
+    }
+    for (const spec of effects.giveItems ?? []) {
+      this.giveItem(spec.itemId, spec.amount ?? 1);
+    }
+    if (effects.giveWealth !== undefined && effects.giveWealth > 0) {
+      this.giveWealth(effects.giveWealth);
+    }
+    if (effects.unlockAction) {
+      this.unlockAction(effects.unlockAction);
+    }
+    if (effects.completeQuest) {
+      this.completeQuest(effects.completeQuest);
+    }
+    if (effects.startQuest) {
+      if (typeof effects.startQuest === "string") {
+        this.startQuest(effects.startQuest);
+      } else {
+        this.startQuest(effects.startQuest.questId, effects.startQuest.initialProgress);
+      }
+    }
+    if (effects.moveToScene) {
+      if (typeof effects.moveToScene === "string") {
+        this.moveToScene(effects.moveToScene);
+      } else {
+        this.moveToScene(effects.moveToScene.sceneId, {
+          keepDialogue: effects.moveToScene.keepDialogue,
+        });
+      }
+    }
+    if (effects.closeDialogue) {
+      this.closeDialogue();
+    }
+    if (effects.openDialogue) {
+      this.openDialogueDef(effects.openDialogue);
+    }
+    if (effects.enterArea) {
+      this.enterArea(effects.enterArea);
+    }
+    if (effects.attemptTrial) {
+      this.attemptTrial(effects.attemptTrial);
+    }
+    if (effects.log) {
+      this.log(effects.log.text, effects.log.tone ?? "info");
+    }
+    return true;
+  }
+
+  private executeChoiceOutcome(choice: SceneChoice): void {
+    if (choice.effects && !this.executeEffects(choice.effects)) return;
+    choice.action?.(this);
+  }
+
+  /**
+   * Computes an NPC quest status prefix (`[✓] `, `[!] `, `[?] `, or `""`) directly
+   * from a DialogueDef's visible options and QuestDef.giver metadata.
+   */
+  getDialogueQuestBadge(dialogueId: string): string {
+    const def = this.content.dialogues.get(dialogueId);
+    if (!def) return "";
+
+    const visibleOpts = (def.options ?? []).filter((opt) => this.isDialogueOptionVisible(opt));
+    for (const opt of visibleOpts) {
+      const cq = opt.effects?.completeQuest;
+      if (cq && this.getQuestState(cq)?.status === "ready") return "[✓] ";
+    }
+    for (const q of this.content.quests.all()) {
+      if (q.giver === def.speaker && this.getQuestState(q.id)?.status === "ready") return "[✓] ";
+    }
+    for (const opt of visibleOpts) {
+      const sq = opt.effects?.startQuest;
+      const sqId = typeof sq === "string" ? sq : sq?.questId;
+      if (sqId && !opt.effects?.completeQuest && !this.getQuestState(sqId)) return "[!] ";
+    }
+    for (const q of this.content.quests.all()) {
+      if (q.giver === def.speaker && this.getQuestState(q.id)?.status === "active") return "[?] ";
+    }
+    return "";
+  }
+
+  getChoiceLabel(choice: SceneChoice): string {
+    const base = typeof choice.label === "function" ? choice.label(this) : choice.label;
+    if (choice.showQuestBadge && choice.effects?.openDialogue) {
+      return `${this.getDialogueQuestBadge(choice.effects.openDialogue)}${base}`;
+    }
+    return base;
   }
 
   evaluateRequirement(r: Requirement): boolean {
@@ -732,8 +911,13 @@ export class GameEngine implements EngineContext {
       this.activeTask.sceneId === scene.id &&
       this.activeTask.choiceId === choice.id;
 
-    // Clicking the currently active task toggles pause/resume (for both finite and repeatable tasks).
+    // Clicking the currently active task toggles stop (continuous) or pause/resume (timed).
     if (isSameTask && this.activeTask) {
+      if (this.activeTask.continuous) {
+        this.activeTask = null;
+        this.events.emit("stateChanged", { reason: "taskLifecycle" });
+        return true;
+      }
       if (!this.activeTask.paused) {
         this.activeTask.paused = true;
         this.events.emit("stateChanged", { reason: "taskLifecycle" });
@@ -747,11 +931,30 @@ export class GameEngine implements EngineContext {
 
     if (!this.evaluateChoiceEnabled(choice).enabled) return false;
 
+    if (choice.continuous) {
+      if (this.combat.active) {
+        this.combatSystem.reset();
+      }
+      const label = typeof choice.label === "function" ? choice.label(this) : choice.label;
+      this.activeTask = {
+        sceneId: scene.id,
+        choiceId: choice.id,
+        label,
+        durationMs: 0,
+        elapsedMs: 0,
+        repeatable: true,
+        continuous: true,
+        paused: false,
+      };
+      this.events.emit("stateChanged", { reason: "taskLifecycle" });
+      return true;
+    }
+
     const durMs = Math.round((choice.durationSec ?? 0) * 1000);
     if (durMs <= 0) {
       this.activeTask = null;
       this.player.completedTasks[choice.id] = (this.player.completedTasks[choice.id] ?? 0) + 1;
-      choice.action(this);
+      this.executeChoiceOutcome(choice);
       this.events.emit("taskCompleted", { sceneId: scene.id, choiceId: choice.id });
       this.events.emit("stateChanged", { reason: "choice" });
       return true;
@@ -761,7 +964,7 @@ export class GameEngine implements EngineContext {
       this.combatSystem.reset();
     }
 
-    const label = typeof choice.label === "function" ? choice.label(this) : choice.label;
+    const label = this.getChoiceLabel(choice);
     this.activeTask = {
       sceneId: scene.id,
       choiceId: choice.id,
@@ -787,13 +990,17 @@ export class GameEngine implements EngineContext {
     const scene = this.sceneQuestSystem.getCurrentScene();
     const choice = scene.choices.find((c) => c.id === task.choiceId);
     if (!choice || !this.evaluateChoiceEnabled(choice).enabled) {
-      task.paused = true;
+      if (task.continuous) {
+        this.activeTask = null;
+      } else {
+        task.paused = true;
+      }
     }
   }
 
   private advanceTask(dtMs: number): "none" | "progress" | "completed" {
     const task = this.activeTask;
-    if (!task || task.paused) return "none";
+    if (!task || task.paused || task.continuous) return "none";
 
     if (task.sceneId !== this.currentSceneId) {
       this.activeTask = null;
@@ -825,7 +1032,7 @@ export class GameEngine implements EngineContext {
     }
 
     this.player.completedTasks[choice.id] = (this.player.completedTasks[choice.id] ?? 0) + 1;
-    choice.action(this);
+    this.executeChoiceOutcome(choice);
     this.events.emit("taskCompleted", { sceneId: task.sceneId, choiceId: task.choiceId });
 
     // If repeatable, verify it's still valid after its action ran.
@@ -871,6 +1078,12 @@ export class GameEngine implements EngineContext {
 
   startQuest(questId: string, initialProgress?: Record<string, number>): boolean {
     const ok = this.sceneQuestSystem.startQuest(questId, this, initialProgress);
+    if (ok) this.events.emit("stateChanged", { reason: "quest" });
+    return ok;
+  }
+
+  completeQuest(questId: string): boolean {
+    const ok = this.sceneQuestSystem.completeQuest(questId, this);
     if (ok) this.events.emit("stateChanged", { reason: "quest" });
     return ok;
   }

@@ -3,28 +3,45 @@ import type { SceneDef } from "../engine/types.ts";
 
 const DEFIANCE_PENDING = req.flag("ch0_defiance_pending", true);
 
+const COURTYARD_SWEPT_ONCE = req.any(
+  req.questReady("tidy_courtyard"),
+  req.questDone("tidy_courtyard"),
+);
+
+const MARKET_UNLOCKED = req.any(
+  req.questActive("fasting_pills_delivery"),
+  req.questReady("fasting_pills_delivery"),
+  req.questDone("fasting_pills_delivery"),
+);
+
 export const SCENE_DEFS: SceneDef[] = [
   // =========================================================================
-  // CHAPTER 0: SERVANT PROLOGUE (Declarative Requirement-Driven State Graph)
+  // CHAPTER 0: SERVANT PROLOGUE (Declarative Effects & DialogueDef)
   // =========================================================================
   {
     id: "stewards_courtyard",
     areaName: "Sect Outskirts",
     locationName: (ctx) =>
-      ctx.evaluateRequirement(req.taskDone("ch0_wake_up")) ? "Steward's Courtyard" : "???",
-    graphLabel: "Steward's Courtyard",
+      ctx.evaluateRequirement(req.taskDone("ch0_wake_up")) ? "Courtyard" : "???",
+    graphLabel: "Courtyard",
     isIndoors: false,
     description: (ctx) => {
       if (!ctx.evaluateRequirement(req.taskDone("ch0_wake_up"))) {
-        return ".. zzz.. you feel a nudge..";
+        return ".. zzz...\nYou feel someone poking you..";
       }
       if (!ctx.evaluateRequirement(req.taskDone("ch0_talk_mu"))) {
-        return "The sect's Steward is giving orders. Looks like Senior Servant Mu poked you awake: you can see her glaring at you in the side of your vision.";
+        return "The sect's Steward is giving orders to a new batch of servants, including you.\nLooks like Senior Servant Mu poked you awake: you can see her glaring at you from the side of your vision.";
       }
       if (!ctx.evaluateRequirement(req.taskDone("ch0_follow_mu"))) {
         return "";
       }
-      return "Dust and fallen leaves coat the flagstones of the Steward's Courtyard.";
+      if (ctx.getFlag("ch0_courtyard_swept_notice", false)) {
+        return "Courtyard swept! It looks like other servants are done with their chores too; many are now chatting in the courtyard.";
+      }
+      if (ctx.evaluateRequirement(COURTYARD_SWEPT_ONCE)) {
+        return "The flagstones of the Courtyard are freshly swept. Off-duty servants linger nearby, chatting.";
+      }
+      return "Dust and fallen leaves coat the flagstones of the Courtyard.";
     },
     choices: [
       {
@@ -32,19 +49,7 @@ export const SCENE_DEFS: SceneDef[] = [
         label: "=> Wake up",
         durationSec: 3,
         finite: true,
-        produces: {
-          dialogueId: "hu_orders",
-          dialogueSpeaker: "Steward Hu",
-        },
-        action: (ctx) => {
-          ctx.openDialogue(
-            "Steward Hu",
-            "...should be all your duties. Your seniors will cover the details.",
-            true,
-            undefined,
-            { dialogueId: "hu_orders" },
-          );
-        },
+        effects: { openDialogue: "hu_orders" },
       },
       {
         id: "ch0_talk_mu",
@@ -53,19 +58,7 @@ export const SCENE_DEFS: SceneDef[] = [
         durationSec: 2,
         finite: true,
         showWhen: req.taskDone("ch0_wake_up"),
-        produces: {
-          dialogueId: "mu_intro",
-          dialogueSpeaker: "Senior Servant Mu",
-        },
-        action: (ctx) => {
-          ctx.openDialogue(
-            "Senior Servant Mu",
-            "Dozing off on your first orders? Sect standards have truly fallen. Come, we'll put you to work regardless.",
-            false,
-            "Senior Servant Mu turns toward the yard, waiting for you to fall in step.",
-            { dialogueId: "mu_intro" },
-          );
-        },
+        effects: { openDialogue: "mu_intro" },
       },
       {
         id: "ch0_follow_mu",
@@ -73,10 +66,13 @@ export const SCENE_DEFS: SceneDef[] = [
         durationSec: 2,
         finite: true,
         showWhen: req.taskDone("ch0_talk_mu"),
-        produces: {
-          dialogueId: "mu_broomstick",
-          dialogueSpeaker: "Senior Servant Mu",
-          grantsItems: ["broomstick"],
+        effects: {
+          giveItems: [{ itemId: "broomstick", amount: 1 }],
+          openDialogue: "mu_broomstick",
+          log: {
+            text: "Received a Borrowed Broomstick! Equip it from your inventory.",
+            tone: "loot",
+          },
         },
         action: (ctx) => {
           ctx.revealPanels({
@@ -84,15 +80,6 @@ export const SCENE_DEFS: SceneDef[] = [
             player: true,
             inventory: true,
           });
-          ctx.giveItem("broomstick", 1);
-          ctx.openDialogue(
-            "Senior Servant Mu",
-            "Here's a broomstick. Now, start sweeping.",
-            false,
-            undefined,
-            { dialogueId: "mu_broomstick" },
-          );
-          ctx.log("Received a Borrowed Broomstick! Equip it from your inventory.", "loot");
         },
       },
       {
@@ -103,9 +90,7 @@ export const SCENE_DEFS: SceneDef[] = [
         showWhen: req.taskDone("ch0_follow_mu"),
         hideWhen: DEFIANCE_PENDING,
         require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
-        action: (ctx) => {
-          ctx.log("You swept a stretch of the courtyard.", "info");
-        },
+        effects: { log: { text: "You swept a stretch of the courtyard.", tone: "info" } },
       },
       {
         id: "ch0_sweep_2",
@@ -115,9 +100,7 @@ export const SCENE_DEFS: SceneDef[] = [
         showWhen: req.taskDone("ch0_sweep_1"),
         hideWhen: DEFIANCE_PENDING,
         require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
-        action: (ctx) => {
-          ctx.log("You swept more dust across the flagstones.", "info");
-        },
+        effects: { log: { text: "You swept more dust across the flagstones.", tone: "info" } },
       },
       {
         id: "ch0_sweep_3",
@@ -127,19 +110,7 @@ export const SCENE_DEFS: SceneDef[] = [
         showWhen: req.taskDone("ch0_sweep_2"),
         hideWhen: DEFIANCE_PENDING,
         require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
-        produces: {
-          dialogueId: "mu_bored",
-          dialogueSpeaker: "Senior Servant Mu",
-        },
-        action: (ctx) => {
-          ctx.openDialogue(
-            "Senior Servant Mu",
-            "Bored already? Well, let's move on.",
-            false,
-            undefined,
-            { dialogueId: "mu_bored" },
-          );
-        },
+        effects: { openDialogue: "mu_bored" },
       },
       {
         id: "ch0_follow_mu_room",
@@ -148,22 +119,10 @@ export const SCENE_DEFS: SceneDef[] = [
         finite: true,
         showWhen: req.taskDone("ch0_sweep_3"),
         hideWhen: DEFIANCE_PENDING,
-        produces: {
-          dialogueId: "mu_quarters",
-          dialogueSpeaker: "Senior Servant Mu",
-          movesToSceneId: "servant_quarters",
-          startsQuestId: "tidy_courtyard",
-        },
-        action: (ctx) => {
-          ctx.moveToScene("servant_quarters", { keepDialogue: true });
-          ctx.openDialogue(
-            "Senior Servant Mu",
-            "Here's where you'll stay. Now, let me know when you're done tidying the courtyard - I have more work for you.",
-            true,
-            undefined,
-            { dialogueId: "mu_quarters" },
-          );
-          ctx.startQuest("tidy_courtyard", { sweep_courtyard: 3 });
+        effects: {
+          moveToScene: { sceneId: "servant_quarters", keepDialogue: true },
+          openDialogue: "mu_quarters",
+          startQuest: { questId: "tidy_courtyard", initialProgress: { sweep_courtyard: 3 } },
         },
       },
       {
@@ -171,22 +130,41 @@ export const SCENE_DEFS: SceneDef[] = [
         label: "Sweep the courtyard",
         durationSec: 5,
         repeatable: true,
-        showWhen: req.taskDone("ch0_follow_mu_room"),
+        showWhen: req.questActive("tidy_courtyard"),
         hideWhen: DEFIANCE_PENDING,
         require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
-        action: (ctx) => {
-          ctx.log("You swept the courtyard.", "info");
-        },
+        effects: { log: { text: "You swept the courtyard.", tone: "info" } },
+      },
+      {
+        id: "ch0_gossip",
+        label: "Gossip",
+        tone: "dialogue",
+        durationSec: 5,
+        repeatable: true,
+        showWhen: COURTYARD_SWEPT_ONCE,
+        hideWhen: DEFIANCE_PENDING,
+        effects: { openDialogue: "courtyard_gossip" },
+      },
+      {
+        id: "ch0_to_labor_hall",
+        label: "=> Servant Labor Hall",
+        showWhen: req.taskDone("ch0_follow_mu_room"),
+        hideWhen: DEFIANCE_PENDING,
+        effects: { moveToScene: "servant_labor_hall" },
+      },
+      {
+        id: "ch0_to_market",
+        label: "=> Mortal Market",
+        showWhen: MARKET_UNLOCKED,
+        hideWhen: DEFIANCE_PENDING,
+        effects: { moveToScene: "mortal_market" },
       },
       {
         id: "ch0_to_quarters",
         label: "<= Return to Servant's Room",
         showWhen: req.taskDone("ch0_follow_mu_room"),
         hideWhen: DEFIANCE_PENDING,
-        produces: {
-          movesToSceneId: "servant_quarters",
-        },
-        action: (ctx) => ctx.moveToScene("servant_quarters"),
+        effects: { moveToScene: "servant_quarters" },
       },
     ],
   },
@@ -207,8 +185,7 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_rest",
         label: "Rest",
         tone: "rest",
-        durationSec: 1,
-        repeatable: true,
+        continuous: true,
         hideWhen: DEFIANCE_PENDING,
         action: (ctx) => {
           ctx.heal(4);
@@ -220,22 +197,60 @@ export const SCENE_DEFS: SceneDef[] = [
         label: "Rummage under the bed",
         finite: true,
         hideWhen: DEFIANCE_PENDING,
-        produces: {
-          grantsItems: ["thick_blanket"],
-        },
-        action: (ctx) => {
-          ctx.giveItem("thick_blanket", 1);
-          ctx.log("Found a Quilted Blanket under the bunk.", "loot");
+        effects: {
+          giveItems: [{ itemId: "thick_blanket", amount: 1 }],
+          log: { text: "Found a Quilted Blanket under the bunk.", tone: "loot" },
         },
       },
       {
         id: "ch0_out_courtyard",
-        label: "=> Step out to the courtyard",
+        label: "=> Step out to the Courtyard",
         hideWhen: DEFIANCE_PENDING,
-        produces: {
-          movesToSceneId: "stewards_courtyard",
-        },
-        action: (ctx) => ctx.moveToScene("stewards_courtyard"),
+        effects: { moveToScene: "stewards_courtyard" },
+      },
+    ],
+  },
+  {
+    id: "servant_labor_hall",
+    areaName: "Sect Outskirts",
+    locationName: "Servant Labor Hall",
+    isIndoors: true,
+    description:
+      "Notice boards, broom racks, and a worn ledger desk line the hall where servants receive their duties.",
+    choices: [
+      {
+        id: "ch0_hall_talk_mu",
+        label: "Talk to Mu",
+        graphLabel: "Talk to Mu (Labor Hall)",
+        tone: "dialogue",
+        showQuestBadge: true,
+        effects: { openDialogue: "mu_labor_hall" },
+      },
+      {
+        id: "ch0_hall_talk_old_bai",
+        label: "Talk to Old Bai",
+        tone: "dialogue",
+        effects: { openDialogue: "old_bai" },
+      },
+      {
+        id: "ch0_hall_to_courtyard",
+        label: "<= Step out to the Courtyard",
+        effects: { moveToScene: "stewards_courtyard" },
+      },
+    ],
+  },
+  {
+    id: "mortal_market",
+    areaName: "Sect Outskirts",
+    locationName: "Mortal Market",
+    isIndoors: false,
+    description:
+      "Simple stalls line the sect outskirts; servants and merchants gather here to trade basic goods.",
+    choices: [
+      {
+        id: "ch0_market_to_courtyard",
+        label: "<= Return to Courtyard",
+        effects: { moveToScene: "stewards_courtyard" },
       },
     ],
   },
@@ -251,10 +266,7 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "ch0_wake_prison",
         label: "=> ???",
         finite: true,
-        produces: {
-          movesToSceneId: "sect_prison",
-        },
-        action: (ctx) => ctx.moveToScene("sect_prison"),
+        effects: { moveToScene: "sect_prison" },
       },
     ],
   },
@@ -269,20 +281,7 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "talk_prison_guard",
         label: "Talk to Guard",
         tone: "dialogue",
-        produces: {
-          dialogueId: "prison_guard_softlock",
-          dialogueSpeaker: "Prison Guard",
-          dialogueCosmetic: true,
-        },
-        action: (ctx) => {
-          ctx.openDialogue(
-            "Prison Guard",
-            'Ah, you\'re awake. I\'ve been told you were sentenced to "soft lock", whatever that means.',
-            true,
-            undefined,
-            { dialogueId: "prison_guard_softlock", appendIfSameSpeaker: false },
-          );
-        },
+        effects: { openDialogue: "prison_guard_softlock" },
       },
     ],
   },
@@ -312,41 +311,40 @@ export const SCENE_DEFS: SceneDef[] = [
         id: "take_nap",
         label: "Take a Power Nap (Restore HP & Energy)",
         tone: "rest",
+        effects: {
+          unlockAction: "daydream",
+          log: { text: "You curled under the quilt for a nap.", tone: "info" },
+        },
         action: (ctx) => {
           ctx.heal(ctx.player.derived.hpMax);
           ctx.restoreEnergy(ctx.player.derived.energyMax * 0.5);
           ctx.applyEffect("well_rested", 45);
-          ctx.unlockAction("daydream");
-          ctx.log("You curled under the quilt for a nap.", "info");
         },
       },
       {
         id: "check_drawer",
         label: "Rummage Under the Bed",
         finite: true,
-        produces: {
-          grantsItems: ["broomstick", "thick_blanket"],
-        },
-        action: (ctx) => {
-          ctx.giveItem("broomstick", 1);
-          ctx.giveItem("thick_blanket", 1);
-          ctx.log(
-            "Found a Borrowed Broomstick and Quilted Blanket! Equip them from your Inventory.",
-            "loot",
-          );
+        effects: {
+          giveItems: [
+            { itemId: "broomstick", amount: 1 },
+            { itemId: "thick_blanket", amount: 1 },
+          ],
+          log: {
+            text: "Found a Borrowed Broomstick and Quilted Blanket! Equip them from your Inventory.",
+            tone: "loot",
+          },
         },
       },
       {
         id: "go_pantry",
         label: "=> Sneak to the Pantry",
-        produces: { movesToSceneId: "pantry" },
-        action: (ctx) => ctx.moveToScene("pantry"),
+        effects: { moveToScene: "pantry" },
       },
       {
         id: "go_courtyard",
         label: "=> Step Out to the Courtyard",
-        produces: { movesToSceneId: "courtyard" },
-        action: (ctx) => ctx.moveToScene("courtyard"),
+        effects: { moveToScene: "courtyard" },
       },
     ],
   },
@@ -362,29 +360,25 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "grab_cracker",
         label: "Pocket a Stale Cracker (Free)",
-        produces: { grantsItems: ["stale_cracker"] },
-        action: (ctx) => {
-          ctx.giveItem("stale_cracker", 1);
-          ctx.log("Grabbed a Stale Cracker from the jar.", "loot");
+        effects: {
+          giveItems: [{ itemId: "stale_cracker", amount: 1 }],
+          log: { text: "Grabbed a Stale Cracker from the jar.", tone: "loot" },
         },
       },
       {
         id: "buy_honey_bun",
         label: "Buy Warm Honey Bun (20 copper)",
         require: [{ req: req.wealth(20), display: "explicit", label: "Need 20 copper" }],
-        produces: { grantsItems: ["honey_bun"] },
-        action: (ctx) => {
-          if (ctx.spendWealth(20)) {
-            ctx.giveItem("honey_bun", 1);
-            ctx.log("Bought a Warm Honey Bun.", "loot");
-          }
+        effects: {
+          spendWealth: 20,
+          giveItems: [{ itemId: "honey_bun", amount: 1 }],
+          log: { text: "Bought a Warm Honey Bun.", tone: "loot" },
         },
       },
       {
         id: "pantry_back_bedroom",
         label: "<= Return to Bedroom",
-        produces: { movesToSceneId: "bedroom" },
-        action: (ctx) => ctx.moveToScene("bedroom"),
+        effects: { moveToScene: "bedroom" },
       },
     ],
   },
@@ -410,50 +404,34 @@ export const SCENE_DEFS: SceneDef[] = [
         label: "Talk to Master Kael",
         tone: "dialogue",
         hideWhen: req.any(req.questActive("prove_you_tried"), req.questDone("prove_you_tried")),
-        produces: {
-          dialogueId: "kael_intro",
-          dialogueSpeaker: "Master Kael",
-          startsQuestId: "prove_you_tried",
-        },
-        action: (ctx) => {
-          ctx.openDialogue(
-            "Master Kael",
-            "Two dummies. That is all I ask before noon. Don't make me fetch the cold bucket.",
-            true,
-            undefined,
-            { dialogueId: "kael_intro" },
-          );
-          ctx.startQuest("prove_you_tried");
+        effects: {
+          openDialogue: "kael_intro",
+          startQuest: "prove_you_tried",
         },
       },
       {
         id: "start_drill",
         label: "Start Morning Drill (3)",
         tone: "combat",
-        produces: {
-          entersAreaId: "courtyard_drill",
+        effects: {
+          unlockAction: "defensive_slouch",
+          enterArea: "courtyard_drill",
           difficultyNote: "3× Straw Dummy (Rank 1)",
-        },
-        action: (ctx) => {
-          ctx.unlockAction("defensive_slouch");
-          ctx.enterArea("courtyard_drill");
         },
       },
       {
         id: "start_endless",
         label: "Spar in Endless Practice Yard (∞)",
         tone: "combat",
-        produces: {
-          entersAreaId: "endless_yard",
+        effects: {
+          enterArea: "endless_yard",
           difficultyNote: "Endless sparring (Rank 1–2)",
         },
-        action: (ctx) => ctx.enterArea("endless_yard"),
       },
       {
         id: "courtyard_back_bedroom",
         label: "<= Retreat to Bedroom",
-        produces: { movesToSceneId: "bedroom" },
-        action: (ctx) => ctx.moveToScene("bedroom"),
+        effects: { moveToScene: "bedroom" },
       },
     ],
   },

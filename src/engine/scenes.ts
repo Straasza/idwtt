@@ -114,14 +114,31 @@ export class SceneQuestSystem {
     return this.quests.get(questId);
   }
 
-  private checkQuestCompletion(def: QuestDef, state: QuestState, ctx: EngineContext): void {
-    const allDone = def.objectives.every((obj) => (state.progress[obj.id] ?? 0) >= obj.target);
-    if (!allDone) return;
-
+  completeQuest(questId: string, ctx: EngineContext): boolean {
+    const def = this.questRegistry.get(questId);
+    const state = this.quests.get(questId);
+    if (!def || !state || state.status === "completed") return false;
     state.status = "completed";
     ctx.player.statsCounters.questsCompleted += 1;
     ctx.log(`Quest Completed: ${def.name}! (${def.rewardSummary})`, "quest");
     def.onComplete?.(ctx);
     this.events.emit("questCompleted", { questId: def.id });
+    return true;
+  }
+
+  private checkQuestCompletion(def: QuestDef, state: QuestState, ctx: EngineContext): void {
+    if (state.status !== "active") return;
+    const allDone = def.objectives.every((obj) => (state.progress[obj.id] ?? 0) >= obj.target);
+    if (!allDone) return;
+
+    if (def.manualTurnIn) {
+      state.status = "ready";
+      ctx.log(`Quest Ready: ${def.name}`, "quest");
+      def.onReady?.(ctx);
+      this.events.emit("questReady", { questId: def.id });
+      return;
+    }
+
+    this.completeQuest(def.id, ctx);
   }
 }

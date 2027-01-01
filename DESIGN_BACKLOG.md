@@ -60,9 +60,11 @@ Nothing here is locked in code yet—items move into `src/engine/` and `src/cont
 
 ## 3. Story Structure & World Areas
 
-### Chapter 0: Servant Prologue *(To Storyboard Next)*
+### Chapter 0: Servant Prologue *(In Active Build)*
 - Player begins as a servant before entering/advancing into the outer sect.
-- *(Details, intro beats, NPCs, and transition into Chapter 1 to be fleshed out next.)*
+- Future Ch.0 wiring reminders:
+  - Add a way to borrow a replacement `Borrowed Broomstick` once Mu stops guarding it after `Bored already?`.
+  - Once calendar/days return, convert `Tidy the Courtyard` into a daily repeatable quest at the Servant Labor Hall.
 
 ### Chapter 1: Within the Sect (`Mortal -> Qi Sensing -> Qi Gathering`)
 

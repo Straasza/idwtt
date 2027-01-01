@@ -83,4 +83,14 @@ export const ITEM_DEFS: ItemDef[] = [
     equipSlot: "accessory1",
     modifiers: [{ target: "luck", flat: 2 }],
   },
+  {
+    id: "plum_wine",
+    name: "Plum Wine",
+    description: "Cheap, sweet rice wine from the outskirts stalls. Popular with older servants.",
+    category: "consumable",
+    stackable: true,
+    value: 8,
+    rarity: "common",
+    restoreEnergy: 20,
+  },
 ];

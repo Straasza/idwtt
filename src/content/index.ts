@@ -2,6 +2,7 @@ import { type ContentPack, Registry } from "../engine/registry.ts";
 import { req } from "../engine/requirements.ts";
 import { createDefaultRules } from "../engine/rules.ts";
 import { ACTION_DEFS } from "./actions.ts";
+import { DIALOGUE_DEFS } from "./dialogues.ts";
 import { EFFECT_DEFS } from "./effects.ts";
 import { AREA_DEFS, ENEMY_DEFS } from "./enemies.ts";
 import { ITEM_DEFS } from "./items.ts";
@@ -52,18 +53,21 @@ export function createGameContent(): ContentPack {
     enemies: new Registry(ENEMY_DEFS),
     areas: new Registry(AREA_DEFS),
     scenes: new Registry(SCENE_DEFS),
+    dialogues: new Registry(DIALOGUE_DEFS),
     quests: new Registry(QUEST_DEFS),
     actions: new Registry(ACTION_DEFS),
     trials: new Registry(TRIAL_DEFS),
     startingItems: [],
     startingActions: [],
+    // Only genuinely out-of-band reactive hooks need graphHooks now;
+    // quest turn-ins, item bribes, and dialogue branches derive automatically from DialogueDef & EffectBlock.
     graphHooks: [
       {
         fromKind: "item",
         fromId: "broomstick",
-        toKind: "scene",
-        toId: "ch0_thwack",
-        label: "discard broomstick (YES / 2nd toss)",
+        toKind: "dialogue",
+        toId: "mu_defiance",
+        label: "discard broom",
         dashed: true,
       },
       {
@@ -84,19 +88,29 @@ export function createGameContent(): ContentPack {
       },
     ],
     setup: (ctx, events) => {
-      const sendToThwack = () => {
-        ctx.setFlag("ch0_defiance_pending", false);
-        ctx.cancelTask();
-        ctx.closeDialogue();
-        ctx.moveToScene("ch0_thwack");
-      };
+      // Clear the one-time "Courtyard swept!" notice once the player leaves the Courtyard.
+      events.on("sceneEntered", ({ fromSceneId }) => {
+        if (
+          fromSceneId === "stewards_courtyard" &&
+          ctx.getFlag("ch0_courtyard_swept_notice", false)
+        ) {
+          ctx.setFlag("ch0_courtyard_swept_notice", false);
+        }
+      });
 
       events.on("itemDiscarded", ({ itemId }) => {
         if (itemId !== "broomstick") return;
         const inCh0 =
           ctx.currentSceneId === "stewards_courtyard" ||
           ctx.currentSceneId === "servant_quarters";
-        if (!inCh0 || !ctx.evaluateRequirement(req.taskDone("ch0_follow_mu"))) return;
+        // Only active after Mu hands over the broomstick and before 'Bored already?' (ch0_sweep_3) finishes.
+        if (
+          !inCh0 ||
+          !ctx.evaluateRequirement(req.taskDone("ch0_follow_mu")) ||
+          ctx.evaluateRequirement(req.taskDone("ch0_sweep_3"))
+        ) {
+          return;
+        }
         if (ctx.hasItem("broomstick", 1)) return;
 
         const tossedCount = ctx.getFlag("ch0_broom_tossed", 0);
@@ -104,40 +118,12 @@ export function createGameContent(): ContentPack {
           ctx.setFlag("ch0_broom_tossed", 1);
           ctx.setFlag("ch0_defiance_pending", true);
           ctx.cancelTask();
-          ctx.openDialogue(
-            "Senior Servant Mu",
-            "...throwing the broomstick away? Are you defying sect orders?",
-            false,
-            undefined,
-            {
-              dialogueId: "mu_defiance",
-              choices: [
-                {
-                  id: "defy_yes",
-                  label: "YES",
-                  tone: "danger",
-                  action: () => sendToThwack(),
-                },
-                {
-                  id: "defy_no",
-                  label: "NO",
-                  action: (c) => {
-                    c.setFlag("ch0_defiance_pending", false);
-                    c.giveItem("broomstick", 1);
-                    c.openDialogue(
-                      "Senior Servant Mu",
-                      "Then hold onto it properly.",
-                      c.evaluateRequirement(req.taskDone("ch0_follow_mu_room")),
-                      undefined,
-                      { dialogueId: "mu_defiance_return" },
-                    );
-                  },
-                },
-              ],
-            },
-          );
+          ctx.openDialogueDef("mu_defiance");
         } else {
-          sendToThwack();
+          ctx.setFlag("ch0_defiance_pending", false);
+          ctx.cancelTask();
+          ctx.closeDialogue();
+          ctx.moveToScene("ch0_thwack");
         }
       });
     },

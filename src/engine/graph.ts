@@ -4,7 +4,14 @@ import {
   extractRequirementDeps,
   type RequirementNameResolver,
 } from "./requirements.ts";
-import type { Requirement, RequirementSpec, SceneChoice, SceneDef } from "./types.ts";
+import type {
+  DialogueDef,
+  EffectBlock,
+  Requirement,
+  RequirementSpec,
+  SceneChoice,
+  SceneDef,
+} from "./types.ts";
 
 export type GraphNodeKind =
   | "scene"
@@ -84,7 +91,22 @@ function staticAreaLabel(scene: SceneDef): string {
 }
 
 function staticChoiceLabel(choice: SceneChoice): string {
+  if (choice.graphLabel) return choice.graphLabel;
   return typeof choice.label === "string" ? choice.label : choice.id;
+}
+
+export function getMoveTargetId(effects: EffectBlock | undefined): string | undefined {
+  if (!effects?.moveToScene) return undefined;
+  return typeof effects.moveToScene === "string"
+    ? effects.moveToScene
+    : effects.moveToScene.sceneId;
+}
+
+export function getStartQuestId(effects: EffectBlock | undefined): string | undefined {
+  if (!effects?.startQuest) return undefined;
+  return typeof effects.startQuest === "string"
+    ? effects.startQuest
+    : effects.startQuest.questId;
 }
 
 export function nodeIdFor(
@@ -128,9 +150,9 @@ export function nodeIdFor(
 }
 
 /**
- * Extracts the unified static State Graph directly from a ContentPack.
- * Shared by `verifier.ts` (cycle & reachability verification) and
- * `scripts/build_graph.ts` (dev-only interactive HTML visualizer).
+ * Extracts the unified static State Graph directly from a ContentPack's executable
+ * `SceneDef`, `DialogueDef`, `EffectBlock`, `QuestDef`, and `TrialDef` definitions.
+ * Shared by `verifier.ts` (cycle & reachability checks) and `scripts/build_graph.ts`.
  */
 export function buildStateGraph(pack: ContentPack): StateGraph {
   const names = makeNameResolver(pack);
@@ -213,7 +235,9 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
         rawId,
         label: def ? `Defeat ${def.name}` : `Enemy: ${rawId}`,
         group,
-        details: def ? [`Rank ${def.rank} · Lv.${def.level}`, def.description] : [`Missing EnemyDef "${rawId}"`],
+        details: def
+          ? [`Rank ${def.rank} · Lv.${def.level}`, def.description]
+          : [`Missing EnemyDef "${rawId}"`],
       });
     } else if (depKind === "currency") {
       addNode({
@@ -246,8 +270,29 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     return nid;
   };
 
-  // 1. Register scenes, quests, areas, and trials first so target nodes exist.
+  // 1. Register scenes and infer group ownership ("main" vs "sandbox") for dialogues, quests, areas.
   const sceneGroupMap = new Map<string, string>();
+  const dialogueGroups = new Map<string, string>();
+  const dialogueOriginScene = new Map<string, string>();
+  const questGroups = new Map<string, string>();
+  const areaGroups = new Map<string, string>();
+
+  const propagateDialogueOwnership = (dialogueId: string, group: string, sceneId?: string): void => {
+    if (dialogueGroups.has(dialogueId)) return;
+    dialogueGroups.set(dialogueId, group);
+    if (sceneId) dialogueOriginScene.set(dialogueId, sceneId);
+    const d = pack.dialogues.get(dialogueId);
+    if (!d) return;
+    for (const opt of d.options ?? []) {
+      const sq = getStartQuestId(opt.effects);
+      if (sq) questGroups.set(sq, group);
+      if (opt.effects?.enterArea) areaGroups.set(opt.effects.enterArea, group);
+      if (opt.effects?.openDialogue) {
+        propagateDialogueOwnership(opt.effects.openDialogue, group, sceneId);
+      }
+    }
+  };
+
   for (const scene of pack.scenes.all()) {
     const group = scene.group ?? "main";
     sceneGroupMap.set(scene.id, group);
@@ -267,17 +312,44 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
         ...(scene.isIndoors ? ["Indoors"] : ["Outdoors"]),
       ],
     });
+
+    for (const c of scene.choices) {
+      const sq = getStartQuestId(c.effects);
+      if (sq) questGroups.set(sq, group);
+      if (c.effects?.enterArea) areaGroups.set(c.effects.enterArea, group);
+      if (c.effects?.openDialogue) {
+        propagateDialogueOwnership(c.effects.openDialogue, group, scene.id);
+      }
+    }
   }
 
-  // Determine quest & area groups by which scenes reference them (default "main").
-  const questGroups = new Map<string, string>();
-  const areaGroups = new Map<string, string>();
-  for (const scene of pack.scenes.all()) {
-    const g = scene.group ?? "main";
-    for (const c of scene.choices) {
-      if (c.produces?.startsQuestId) questGroups.set(c.produces.startsQuestId, g);
-      if (c.produces?.entersAreaId) areaGroups.set(c.produces.entersAreaId, g);
+  for (const d of pack.dialogues.all()) {
+    const group = dialogueGroups.get(d.id) ?? "main";
+    const sceneId = dialogueOriginScene.get(d.id);
+    const cosmetic = Boolean(d.cosmetic);
+    const details: string[] = [
+      `Dialogue ID: ${d.id}`,
+      `Speaker: ${d.speaker}`,
+      cosmetic ? "Type: Cosmetic / Optional" : "Type: Story / Consequential",
+    ];
+    if (d.variants && d.variants.length > 0) {
+      details.push(`Greeting variants: ${d.variants.length}`);
     }
+    for (const opt of d.options ?? []) {
+      const gate = opt.showWhen ? ` [if ${describeRequirement(opt.showWhen, names)}]` : "";
+      details.push(`Option: > ${opt.label}${gate}`);
+    }
+    addNode({
+      id: nodeIdFor("dialogue", d.id),
+      kind: "dialogue",
+      rawId: d.id,
+      label: `${d.speaker}: ${d.id}`,
+      subtitle: cosmetic ? "Cosmetic Dialogue" : "Story Dialogue",
+      group,
+      ...(sceneId ? { sceneId } : {}),
+      cosmetic,
+      details,
+    });
   }
 
   for (const quest of pack.quests.all()) {
@@ -294,6 +366,7 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
         quest.description,
         ...quest.objectives.map((o) => `Objective: ${o.description} (0/${o.target})`),
         `Reward: ${quest.rewardSummary}`,
+        ...(quest.manualTurnIn ? ["Turn-in: manual (report back to NPC)"] : []),
       ],
     });
   }
@@ -310,7 +383,9 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
       details: [
         `Area ID: ${area.id}`,
         area.description,
-        `Enemies: ${area.enemies.map((e) => pack.enemies.get(e.enemyId)?.name ?? e.enemyId).join(", ")}`,
+        `Enemies: ${
+          area.enemies.map((e) => pack.enemies.get(e.enemyId)?.name ?? e.enemyId).join(", ")
+        }`,
         `Returns to: ${area.returnSceneId}`,
       ],
     });
@@ -344,28 +419,38 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     });
   }
 
-  // 2. Register all scene choices (tasks) and any dialogues they produce.
+  // 2. Register all scene choices (tasks).
   for (const scene of pack.scenes.all()) {
     const group = scene.group ?? "main";
     for (const choice of scene.choices) {
       const isFinite = Boolean(choice.finite);
       const kind: GraphNodeKind = isFinite ? "task_finite" : "task_loop";
-      const durText = choice.durationSec
+      const durText = choice.continuous
+        ? "continuous"
+        : choice.durationSec
         ? `${choice.durationSec}s${choice.repeatable ? " ∞" : ""}`
         : "instant";
 
       const details: string[] = [
         `Task ID: ${choice.id}`,
         `Scene: ${staticSceneLabel(scene)} (${scene.id})`,
-        `Timing: ${durText}${isFinite ? " · finite (one-shot)" : choice.repeatable ? " · repeatable" : ""}`,
+        `Timing: ${durText}${
+          isFinite
+            ? " · finite (one-shot)"
+            : choice.continuous
+            ? " · continuous"
+            : choice.repeatable
+            ? " · repeatable"
+            : ""
+        }`,
       ];
       if (choice.showWhen) details.push(`showWhen: ${describeRequirement(choice.showWhen, names)}`);
       if (choice.hideWhen) details.push(`hideWhen: ${describeRequirement(choice.hideWhen, names)}`);
       for (const spec of choice.require ?? []) {
         details.push(`require [${spec.display}]: ${spec.label ?? describeRequirement(spec.req, names)}`);
       }
-      if (choice.produces?.difficultyNote) {
-        details.push(`Difficulty: ${choice.produces.difficultyNote}`);
+      if (choice.effects?.difficultyNote) {
+        details.push(`Difficulty: ${choice.effects.difficultyNote}`);
       }
 
       addNode({
@@ -379,37 +464,10 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
         areaName: staticAreaLabel(scene),
         details,
       });
-
-      if (choice.produces?.dialogueId) {
-        const dId = choice.produces.dialogueId;
-        const cosmetic = Boolean(choice.produces.dialogueCosmetic);
-        addNode({
-          id: nodeIdFor("dialogue", dId),
-          kind: "dialogue",
-          rawId: dId,
-          label: choice.produces.dialogueSpeaker
-            ? `${choice.produces.dialogueSpeaker}: ${dId}`
-            : dId,
-          subtitle: cosmetic ? "Cosmetic Dialogue" : "Story Dialogue",
-          group,
-          sceneId: scene.id,
-          areaName: staticAreaLabel(scene),
-          cosmetic,
-          details: [
-            `Dialogue ID: ${dId}`,
-            ...(choice.produces.dialogueSpeaker
-              ? [`Speaker: ${choice.produces.dialogueSpeaker}`]
-              : []),
-            cosmetic ? "Type: Cosmetic (optional/flavor)" : "Type: Story / Consequential",
-            `Triggered by: ${choice.id}`,
-          ],
-        });
-      }
     }
   }
 
-  // 3. Compute scene reachability BFS from startSceneId so we can classify forward scene unlocks
-  //    vs. bidirectional travel return links, AND detect unreachable scenes.
+  // 3. Compute scene reachability BFS from startSceneId (following choices, dialogues, areas, hooks).
   const sceneDepth = new Map<string, number>();
   const sceneAdj = new Map<string, Set<string>>();
   const addSceneLink = (fromSceneId: string, toSceneId: string) => {
@@ -417,37 +475,62 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     sceneAdj.get(fromSceneId)!.add(toSceneId);
   };
 
-  for (const scene of pack.scenes.all()) {
-    for (const c of scene.choices) {
-      if (c.produces?.movesToSceneId) addSceneLink(scene.id, c.produces.movesToSceneId);
-      if (c.produces?.entersAreaId) {
-        const area = pack.areas.get(c.produces.entersAreaId);
-        if (area) addSceneLink(scene.id, area.returnSceneId);
+  const collectDialogueMoveTargets = (dialogueId: string, seen = new Set<string>()): string[] => {
+    if (seen.has(dialogueId)) return [];
+    seen.add(dialogueId);
+    const d = pack.dialogues.get(dialogueId);
+    if (!d) return [];
+    const targets: string[] = [];
+    for (const opt of d.options ?? []) {
+      const m = getMoveTargetId(opt.effects);
+      if (m) targets.push(m);
+      if (opt.effects?.openDialogue) {
+        targets.push(...collectDialogueMoveTargets(opt.effects.openDialogue, seen));
       }
     }
-  }
-  // Include reactive graphHooks that lead to a scene (e.g., discarding broomstick -> ch0_thwack).
-  // Locate which scene(s) grant/host the hook's source node.
+    return targets;
+  };
+
   const itemGrantScenes = new Map<string, Set<string>>();
   for (const scene of pack.scenes.all()) {
     for (const c of scene.choices) {
-      for (const itemId of c.produces?.grantsItems ?? []) {
-        if (!itemGrantScenes.has(itemId)) itemGrantScenes.set(itemId, new Set());
-        itemGrantScenes.get(itemId)!.add(scene.id);
+      const moveTarget = getMoveTargetId(c.effects);
+      if (moveTarget) addSceneLink(scene.id, moveTarget);
+      if (c.effects?.enterArea) {
+        const area = pack.areas.get(c.effects.enterArea);
+        if (area) addSceneLink(scene.id, area.returnSceneId);
+      }
+      if (c.effects?.openDialogue) {
+        for (const mt of collectDialogueMoveTargets(c.effects.openDialogue)) {
+          addSceneLink(scene.id, mt);
+        }
+      }
+      for (const spec of c.effects?.giveItems ?? []) {
+        if (!itemGrantScenes.has(spec.itemId)) itemGrantScenes.set(spec.itemId, new Set());
+        itemGrantScenes.get(spec.itemId)!.add(scene.id);
       }
     }
   }
+
   for (const hook of pack.graphHooks ?? []) {
-    if (hook.toKind !== "scene") continue;
-    if (hook.fromKind === "scene") {
-      addSceneLink(hook.fromId, hook.toId);
-    } else if (hook.fromKind === "item") {
-      for (const sId of itemGrantScenes.get(hook.fromId) ?? []) {
-        addSceneLink(sId, hook.toId);
+    if (hook.toKind === "scene") {
+      if (hook.fromKind === "scene") {
+        addSceneLink(hook.fromId, hook.toId);
+      } else if (hook.fromKind === "item") {
+        for (const sId of itemGrantScenes.get(hook.fromId) ?? []) {
+          addSceneLink(sId, hook.toId);
+        }
+      } else if (hook.fromKind === "task") {
+        const taskNode = nodeMap.get(nodeIdFor("task", hook.fromId));
+        if (taskNode?.sceneId) addSceneLink(taskNode.sceneId, hook.toId);
       }
-    } else if (hook.fromKind === "task") {
-      const taskNode = nodeMap.get(nodeIdFor("task", hook.fromId));
-      if (taskNode?.sceneId) addSceneLink(taskNode.sceneId, hook.toId);
+    } else if (hook.toKind === "dialogue") {
+      const targets = collectDialogueMoveTargets(hook.toId);
+      if (hook.fromKind === "item") {
+        for (const sId of itemGrantScenes.get(hook.fromId) ?? []) {
+          for (const t of targets) addSceneLink(sId, t);
+        }
+      }
     }
   }
 
@@ -466,7 +549,6 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     }
   }
 
-  // Also run a secondary depth BFS from respawnSceneId for sandbox scenes so sandbox layouts flow cleanly.
   const sandboxDepth = new Map<string, number>();
   if (pack.scenes.has(pack.rules.respawnSceneId) && !sceneDepth.has(pack.rules.respawnSceneId)) {
     const q: string[] = [pack.rules.respawnSceneId];
@@ -496,7 +578,15 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
   const effectiveSceneDepth = (sceneId: string): number | undefined =>
     sceneDepth.get(sceneId) ?? sandboxDepth.get(sceneId);
 
-  // 4. Wire requirement & outcome edges for every scene choice.
+  const scenesWithFiniteUnlocker = new Set<string>();
+  for (const scene of pack.scenes.all()) {
+    for (const c of scene.choices) {
+      const mt = getMoveTargetId(c.effects);
+      if (c.finite && mt) scenesWithFiniteUnlocker.add(mt);
+    }
+  }
+
+  // 4. Shared helpers for wiring Requirement edges & EffectBlock output edges.
   const addRequirementEdges = (
     targetNodeId: string,
     group: string,
@@ -530,26 +620,114 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     }
   };
 
-  // Track scenes that already have a dedicated finite story choice unlocking them,
-  // so repeatable travel shortcuts to those same scenes are drawn as dashed travel links.
-  const scenesWithFiniteUnlocker = new Set<string>();
-  for (const scene of pack.scenes.all()) {
-    for (const c of scene.choices) {
-      if (c.finite && c.produces?.movesToSceneId) {
-        scenesWithFiniteUnlocker.add(c.produces.movesToSceneId);
+  const wireEffects = (
+    sourceNid: string,
+    effects: EffectBlock | undefined,
+    ctx: { group: string; originSceneId?: string; isFinite?: boolean; edgePrefix?: string },
+  ): void => {
+    if (!effects) return;
+    const prefix = ctx.edgePrefix ? `${ctx.edgePrefix}: ` : "";
+
+    if (effects.openDialogue) {
+      const dDef = pack.dialogues.get(effects.openDialogue);
+      const dNid = nodeIdFor("dialogue", effects.openDialogue);
+      addEdge(sourceNid, dNid, "produces", {
+        label: ctx.edgePrefix,
+        monotonic: true,
+        dashed: Boolean(dDef?.cosmetic),
+        broken: !nodeMap.has(dNid),
+      });
+    }
+    for (const spec of effects.giveItems ?? []) {
+      const itemNid = ensureConditionOrItemNode("item", spec.itemId, ctx.group);
+      addEdge(sourceNid, itemNid, "produces", {
+        label: `${prefix}grants`,
+        monotonic: false,
+        dashed: false,
+      });
+    }
+    for (const spec of effects.removeItems ?? []) {
+      const itemNid = ensureConditionOrItemNode("item", spec.itemId, ctx.group);
+      const amt = spec.amount ?? 1;
+      const consumeLabel = `${prefix}consumes${amt > 1 ? ` x${amt}` : ""}`;
+      // If `showWhen`/`require` already drew a `hasItem` live_req edge for the same pair,
+      // upgrade it to `consumes` instead of stacking two overlapping arrows.
+      const existing = edges.find(
+        (e) => e.from === itemNid && e.to === sourceNid && e.kind === "live_req",
+      );
+      if (existing) {
+        existing.label = consumeLabel;
+      } else {
+        addEdge(itemNid, sourceNid, "live_req", {
+          label: consumeLabel,
+          monotonic: false,
+          dashed: true,
+        });
       }
     }
-  }
+    const startQ = getStartQuestId(effects);
+    if (startQ) {
+      const qNid = nodeIdFor("quest", startQ);
+      addEdge(sourceNid, qNid, "produces", {
+        label: `${prefix}starts`,
+        monotonic: true,
+        dashed: false,
+        broken: !nodeMap.has(qNid),
+      });
+    }
+    if (effects.completeQuest) {
+      const qNid = nodeIdFor("quest", effects.completeQuest);
+      addEdge(sourceNid, qNid, "hook", {
+        label: `${prefix}turns in`,
+        monotonic: false,
+        dashed: true,
+        broken: !nodeMap.has(qNid),
+      });
+    }
+    if (effects.enterArea) {
+      const aNid = nodeIdFor("area", effects.enterArea);
+      addEdge(sourceNid, aNid, "produces", {
+        label: effects.difficultyNote ?? `${prefix}combat`,
+        monotonic: true,
+        dashed: false,
+        broken: !nodeMap.has(aNid),
+      });
+    }
+    if (effects.attemptTrial) {
+      const tNid = nodeIdFor("trial", effects.attemptTrial);
+      addEdge(sourceNid, tNid, "produces", {
+        label: `${prefix}attempt`,
+        monotonic: true,
+        dashed: false,
+        broken: !nodeMap.has(tNid),
+      });
+    }
+    const moveTarget = getMoveTargetId(effects);
+    if (moveTarget) {
+      const targetSceneNid = nodeIdFor("scene", moveTarget);
+      const fromD = ctx.originSceneId ? effectiveSceneDepth(ctx.originSceneId) : undefined;
+      const toD = effectiveSceneDepth(moveTarget);
+      const alreadyHasFinite = scenesWithFiniteUnlocker.has(moveTarget);
+      const isForwardUnlock =
+        toD !== undefined &&
+        (fromD === undefined ? Boolean(ctx.isFinite) : toD > fromD) &&
+        (!alreadyHasFinite || Boolean(ctx.isFinite));
+      addEdge(sourceNid, targetSceneNid, isForwardUnlock ? "unlocks_scene" : "travel", {
+        label: isForwardUnlock ? `${prefix}unlocks` : `${prefix}travel`,
+        monotonic: isForwardUnlock,
+        dashed: !isForwardUnlock,
+        broken: !nodeMap.has(targetSceneNid),
+      });
+    }
+  };
 
+  // 5. Wire Scene choices.
   for (const scene of pack.scenes.all()) {
     const group = scene.group ?? "main";
     const sceneNid = nodeIdFor("scene", scene.id);
 
     for (const choice of scene.choices) {
       const taskNid = nodeIdFor("task", choice.id);
-
-      // Connect scene -> task if this task has NO monotonic in-scene prerequisite
-      // (so the graph stays clean instead of drawing a fan from the scene to every sequential beat).
       const showDeps = extractRequirementDeps(choice.showWhen);
       const hasMonotonicPrereq = showDeps.some((d) => d.monotonic);
       if (!hasMonotonicPrereq) {
@@ -561,72 +739,50 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
         addRequirementEdges(taskNid, group, spec.req, "require", spec);
       }
 
-      // Outcomes (produces)
-      const p = choice.produces;
-      if (p) {
-        if (p.dialogueId) {
-          addEdge(taskNid, nodeIdFor("dialogue", p.dialogueId), "produces", {
-            monotonic: true,
-            dashed: Boolean(p.dialogueCosmetic),
-          });
+      wireEffects(taskNid, choice.effects, {
+        group,
+        originSceneId: scene.id,
+        isFinite: Boolean(choice.finite),
+      });
+    }
+  }
+
+  // 6. Wire DialogueDef branching options directly from executable DialogueChoiceDef.
+  for (const d of pack.dialogues.all()) {
+    const group = dialogueGroups.get(d.id) ?? "main";
+    const originSceneId = dialogueOriginScene.get(d.id);
+    const parentNid = nodeIdFor("dialogue", d.id);
+
+    for (const opt of d.options ?? []) {
+      const childDlgId = opt.effects?.openDialogue;
+      if (childDlgId) {
+        const childNid = nodeIdFor("dialogue", childDlgId);
+        const childDef: DialogueDef | undefined = pack.dialogues.get(childDlgId);
+        addEdge(parentNid, childNid, "produces", {
+          label: opt.label,
+          monotonic: true,
+          dashed: Boolean(childDef?.cosmetic),
+          broken: !nodeMap.has(childNid),
+        });
+        addRequirementEdges(childNid, group, opt.showWhen, "showWhen");
+        for (const spec of opt.require ?? []) {
+          addRequirementEdges(childNid, group, spec.req, "require", spec);
         }
-        for (const itemId of p.grantsItems ?? []) {
-          const itemNid = ensureConditionOrItemNode("item", itemId, group);
-          addEdge(taskNid, itemNid, "produces", {
-            label: "grants",
-            monotonic: false,
-            dashed: false,
-          });
-        }
-        if (p.startsQuestId) {
-          const qNid = nodeIdFor("quest", p.startsQuestId);
-          addEdge(taskNid, qNid, "produces", {
-            label: "starts",
-            monotonic: true,
-            dashed: false,
-            broken: !nodeMap.has(qNid),
-          });
-        }
-        if (p.entersAreaId) {
-          const aNid = nodeIdFor("area", p.entersAreaId);
-          addEdge(taskNid, aNid, "produces", {
-            label: p.difficultyNote ?? "combat",
-            monotonic: true,
-            dashed: false,
-            broken: !nodeMap.has(aNid),
-          });
-        }
-        if (p.attemptsTrialId) {
-          const tNid = nodeIdFor("trial", p.attemptsTrialId);
-          addEdge(taskNid, tNid, "produces", {
-            label: "attempt",
-            monotonic: true,
-            dashed: false,
-            broken: !nodeMap.has(tNid),
-          });
-        }
-        if (p.movesToSceneId) {
-          const targetSceneNid = nodeIdFor("scene", p.movesToSceneId);
-          const fromD = effectiveSceneDepth(scene.id);
-          const toD = effectiveSceneDepth(p.movesToSceneId);
-          const alreadyHasFinite = scenesWithFiniteUnlocker.has(p.movesToSceneId);
-          const isForwardUnlock =
-            fromD !== undefined &&
-            toD !== undefined &&
-            toD > fromD &&
-            (!alreadyHasFinite || Boolean(choice.finite));
-          addEdge(taskNid, targetSceneNid, isForwardUnlock ? "unlocks_scene" : "travel", {
-            label: isForwardUnlock ? "unlocks" : "travel",
-            monotonic: isForwardUnlock,
-            dashed: !isForwardUnlock,
-            broken: !nodeMap.has(targetSceneNid),
-          });
-        }
+        // Wire the remaining effects (excluding openDialogue itself) from the child dialogue beat.
+        const rest: EffectBlock = { ...opt.effects, openDialogue: undefined };
+        wireEffects(childNid, rest, { group, originSceneId, isFinite: true });
+      } else {
+        wireEffects(parentNid, opt.effects, {
+          group,
+          originSceneId,
+          isFinite: true,
+          edgePrefix: opt.label,
+        });
       }
     }
   }
 
-  // 5. Wire Trial prerequisites & optional percentage checklist factors.
+  // 7. Wire Trial prerequisites & optional percentage checklist factors.
   for (const trial of pack.trials.all()) {
     const trialNid = nodeIdFor("trial", trial.id);
     addRequirementEdges(trialNid, "main", trial.showWhen, "showWhen");
@@ -645,7 +801,7 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     }
   }
 
-  // 6. Wire declared reactive hooks (`pack.graphHooks`).
+  // 8. Wire declared reactive hooks (`pack.graphHooks`).
   for (const hook of pack.graphHooks ?? []) {
     const fromNid =
       hook.fromKind === "item"
@@ -660,7 +816,7 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     });
   }
 
-  // 7. Run 3-color DFS cycle detection over the monotonic progression subgraph.
+  // 9. Run 3-color DFS cycle detection over the monotonic progression subgraph.
   const monoAdj = new Map<string, string[]>();
   for (const e of edges) {
     if (!e.monotonic) continue;
@@ -668,7 +824,7 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     monoAdj.get(e.from)!.push(e.to);
   }
 
-  const state = new Map<string, 0 | 1 | 2>(); // 0=unvisited, 1=visiting, 2=visited
+  const state = new Map<string, 0 | 1 | 2>();
   const stack: string[] = [];
   const cycles: string[][] = [];
 
