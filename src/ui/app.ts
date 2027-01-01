@@ -14,7 +14,7 @@ import { PlayerPanel } from "./panels/playerPanel.ts";
 import { BackgroundTicker } from "./ticker.ts";
 import { TooltipController } from "./tooltip.ts";
 
-const APP_VERSION = "v0.1";
+const APP_VERSION = "v0.2.0";
 const STEP_MS = 100;
 
 export interface GameAppOptions {

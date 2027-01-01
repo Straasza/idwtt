@@ -42,4 +42,5 @@ deno task serve
 
 ## Commit Convention
 
-Commit subjects use `<Area>: <Summary>` (e.g., `Engine:`, `Dialogue:`, `UI:`, `UX:`, `Market:`, `Chapter 0:`, `Dev:`, `CI:`, `Initial setup:`) or `Release vX.Y.Z` for releases, with multi-line bulleted bodies so `git log` reads directly as a changelog.
+- **Feature / technical commits:** `<Area>: <Summary>` (e.g., `Engine:`, `Dialogue:`, `UI:`, `UX:`, `Market:`, `Chapter 0:`, `Dev:`, `CI:`, `Initial setup:`) with multi-line bulleted bodies.
+- **Release commits & tags (`Release vX.Y.Z`):** Brief, non-technical, player-facing patch notes summarizing what's new since the previous version.
