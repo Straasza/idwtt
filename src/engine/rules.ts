@@ -40,8 +40,8 @@ export function createDefaultRules(overrides: Partial<EngineRules> = {}): Engine
   return {
     enableClock: true,
     enableBoredom: false,
-    // Year 652, Spring, morning — identical epoch feel to Proto23
-    startMinutes: 338_144_100,
+    // Year 1, Month 1, Day 1, 7:00 AM (Mon., Spring on Chinese calendar)
+    startMinutes: 7 * HOUR_MINUTES,
     startSceneId: "bedroom",
     respawnSceneId: "bedroom",
     startTitleId: "reluctant_sleeper",

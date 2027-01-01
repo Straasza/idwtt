@@ -10,6 +10,7 @@ import {
   type RequirementNameResolver,
 } from "./requirements.ts";
 import { Rng } from "./rng.ts";
+import { DAY_MINUTES } from "./rules.ts";
 import { SceneQuestSystem } from "./scenes.ts";
 import { SkillSystem } from "./skills.ts";
 import { StatsSystem } from "./stats.ts";
@@ -223,6 +224,8 @@ export class GameEngine implements EngineContext {
       completedTasks: {},
       seenDialogues: [],
       completedTrials: {},
+      shopPurchased: {},
+      shopDailyPurchased: {},
       flags: {},
       statsCounters: emptyCounters(),
     };
@@ -477,9 +480,18 @@ export class GameEngine implements EngineContext {
     return ok;
   }
 
+  isItemDiscardable(itemId: string): boolean {
+    const def = this.content.items.get(itemId);
+    if (!def) return false;
+    if (def.discardable === false) return false;
+    if (def.category === "key" && def.discardable !== true) return false;
+    return true;
+  }
+
   discardItem(uid: string, amount = 1): boolean {
     const inst = this.inventorySystem.getByUid(uid);
     if (!inst) return false;
+    if (!this.isItemDiscardable(inst.itemId)) return false;
     const itemId = inst.itemId;
     const removedAmt = Math.min(amount, inst.amount);
     const ok = this.inventorySystem.remove(uid, amount, this.player, this);
@@ -489,6 +501,68 @@ export class GameEngine implements EngineContext {
       this.events.emit("stateChanged", { reason: "inventory" });
     }
     return ok;
+  }
+
+  private findShopEntry(shopId: string, itemId: string) {
+    for (const scene of this.content.scenes.all()) {
+      if (scene.shop?.id === shopId) {
+        return scene.shop.items.find((entry) => entry.itemId === itemId) ?? null;
+      }
+    }
+    return null;
+  }
+
+  getShopStockRemaining(shopId: string, itemId: string): number | null {
+    const entry = this.findShopEntry(shopId, itemId);
+    if (!entry) return 0;
+    if (entry.stock === undefined || entry.stock < 0) return null; // unlimited
+    const key = `${shopId}:${itemId}`;
+    if (entry.restock === "daily") {
+      const today = Math.floor(Math.max(0, this.time.totalMinutes) / DAY_MINUTES);
+      const rec = this.player.shopDailyPurchased[key];
+      const boughtToday = rec && rec.day === today ? rec.count : 0;
+      return Math.max(0, entry.stock - boughtToday);
+    }
+    const bought = this.player.shopPurchased[key] ?? 0;
+    return Math.max(0, entry.stock - bought);
+  }
+
+  getShopItemPrice(basePrice: number): number {
+    const discountMult = Math.max(0.25, this.statsSystem.pipeline.apply("shopDiscount", 1));
+    return Math.max(1, Math.round(basePrice * discountMult));
+  }
+
+  buyShopItem(shopId: string, itemId: string, amount = 1): boolean {
+    if (amount <= 0) return false;
+    const entry = this.findShopEntry(shopId, itemId);
+    if (!entry) return false;
+    if (entry.showWhen && !evalReq(entry.showWhen, this)) return false;
+
+    const remaining = this.getShopStockRemaining(shopId, itemId);
+    if (remaining !== null && remaining < amount) return false;
+
+    const unitPrice = this.getShopItemPrice(entry.price);
+    const totalCost = unitPrice * amount;
+    if (this.player.wealth < totalCost) return false;
+
+    if (!this.spendWealth(totalCost)) return false;
+    const key = `${shopId}:${itemId}`;
+    if (entry.restock === "daily") {
+      const today = Math.floor(Math.max(0, this.time.totalMinutes) / DAY_MINUTES);
+      const rec = this.player.shopDailyPurchased[key];
+      const boughtToday = rec && rec.day === today ? rec.count : 0;
+      this.player.shopDailyPurchased[key] = { day: today, count: boughtToday + amount };
+    } else {
+      this.player.shopPurchased[key] = (this.player.shopPurchased[key] ?? 0) + amount;
+    }
+    this.giveItem(itemId, amount);
+    const def = this.content.items.get(itemId);
+    this.log(
+      `Bought ${def?.name ?? itemId}${amount > 1 ? ` x${amount}` : ""} (${totalCost}c).`,
+      "loot",
+    );
+    this.events.emit("stateChanged", { reason: "shop" });
+    return true;
   }
 
   hasItem(itemId: string, amount = 1): boolean {
@@ -795,7 +869,7 @@ export class GameEngine implements EngineContext {
     for (const opt of visibleOpts) {
       const sq = opt.effects?.startQuest;
       const sqId = typeof sq === "string" ? sq : sq?.questId;
-      if (sqId && !opt.effects?.completeQuest && !this.getQuestState(sqId)) return "[!] ";
+      if (sqId && !opt.effects?.completeQuest && this.canStartQuest(sqId)) return "[!] ";
     }
     for (const q of this.content.quests.all()) {
       if (q.giver === def.speaker && this.getQuestState(q.id)?.status === "active") return "[?] ";
@@ -1088,6 +1162,14 @@ export class GameEngine implements EngineContext {
     return ok;
   }
 
+  isDailyQuestAvailable(questId: string): boolean {
+    return this.sceneQuestSystem.isDailyAvailable(questId, this.time.totalMinutes);
+  }
+
+  canStartQuest(questId: string): boolean {
+    return this.sceneQuestSystem.canStartQuest(questId, this.time.totalMinutes);
+  }
+
   getQuestState(questId: string): QuestState | undefined {
     return this.sceneQuestSystem.getQuestState(questId);
   }
@@ -1135,6 +1217,10 @@ export class GameEngine implements EngineContext {
             k,
             { ...v, unlockedTierIds: [...v.unlockedTierIds] },
           ]),
+        ),
+        shopPurchased: { ...this.player.shopPurchased },
+        shopDailyPurchased: Object.fromEntries(
+          Object.entries(this.player.shopDailyPurchased).map(([k, v]) => [k, { ...v }]),
         ),
         flags: { ...this.player.flags },
         statsCounters: {
@@ -1206,6 +1292,10 @@ export class GameEngine implements EngineContext {
           k,
           { ...v, unlockedTierIds: [...(v.unlockedTierIds ?? [])] },
         ]),
+      ),
+      shopPurchased: { ...(data.player.shopPurchased ?? {}) },
+      shopDailyPurchased: Object.fromEntries(
+        Object.entries(data.player.shopDailyPurchased ?? {}).map(([k, v]) => [k, { ...v }]),
       ),
       flags: { ...data.player.flags },
       statsCounters: {

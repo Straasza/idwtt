@@ -8,6 +8,7 @@ export const req = {
   questActive: (questId: string): Requirement => ({ kind: "questStatus", questId, status: "active" }),
   questReady: (questId: string): Requirement => ({ kind: "questStatus", questId, status: "ready" }),
   questDone: (questId: string): Requirement => ({ kind: "questStatus", questId, status: "completed" }),
+  questDailyAvailable: (questId: string): Requirement => ({ kind: "questDailyAvailable", questId }),
   dialogueSeen: (dialogueId: string): Requirement => ({ kind: "dialogueSeen", dialogueId }),
   trialPassed: (trialId: string, minTierId?: string): Requirement => ({
     kind: "trialCompleted",
@@ -35,8 +36,14 @@ export function evaluateRequirement(r: Requirement, ctx: EngineContext): boolean
   switch (r.kind) {
     case "taskDone":
       return (ctx.player.completedTasks[r.taskId] ?? 0) >= (r.count ?? 1);
-    case "questStatus":
-      return ctx.getQuestState(r.questId)?.status === r.status;
+    case "questStatus": {
+      const q = ctx.getQuestState(r.questId);
+      if (!q) return false;
+      if (r.status === "completed") return q.status === "completed" || q.completions >= 1;
+      return q.status === r.status;
+    }
+    case "questDailyAvailable":
+      return ctx.isDailyQuestAvailable(r.questId);
     case "dialogueSeen":
       return ctx.player.seenDialogues.includes(r.dialogueId);
     case "trialCompleted": {
@@ -110,6 +117,8 @@ export function describeRequirement(r: Requirement, names: RequirementNameResolv
       return `${
         r.status === "completed" ? "Complete" : r.status === "ready" ? "Finish" : "Start"
       } '${names.questName(r.questId)}'`;
+    case "questDailyAvailable":
+      return `Daily available: '${names.questName(r.questId)}'`;
     case "dialogueSeen":
       return `Heard '${r.dialogueId}'`;
     case "trialCompleted":
@@ -175,6 +184,8 @@ export function extractRequirementDeps(
       return [{ kind: "task", id: r.taskId, monotonic: !negated }];
     case "questStatus":
       return [{ kind: "quest", id: r.questId, monotonic: !negated }];
+    case "questDailyAvailable":
+      return [{ kind: "quest", id: r.questId, monotonic: false, label: "new day" }];
     case "dialogueSeen":
       return [{ kind: "dialogue", id: r.dialogueId, monotonic: !negated }];
     case "trialCompleted":

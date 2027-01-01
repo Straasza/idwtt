@@ -112,7 +112,20 @@ export class CenterPanel {
         const lbl = this.engine.getChoiceLabel(c);
         return `${c.id}:1:${enCheck.enabled ? 1 : 0}:${enCheck.reason ?? ""}:${lbl}`;
       });
-      return `scene|${scene.id}|${desc}|${taskSig}|${choiceSigs.join(",")}`;
+      const shopSig = scene.shop
+        ? `|shop:${scene.shop.id}:${this.engine.player.wealth}:${
+          scene.shop.items
+            .map((entry) => {
+              const vis = !entry.showWhen || this.engine.evaluateRequirement(entry.showWhen);
+              if (!vis) return `${entry.itemId}:0`;
+              const rem = this.engine.getShopStockRemaining(scene.shop!.id, entry.itemId);
+              const price = this.engine.getShopItemPrice(entry.price);
+              return `${entry.itemId}:1:${price}:${rem ?? "inf"}`;
+            })
+            .join(",")
+        }`
+        : "";
+      return `scene|${scene.id}|${desc}|${taskSig}|${choiceSigs.join(",")}${shopSig}`;
     }
     if (this.activeTab === "skills") {
       const skSig = this.engine.skillSystem
@@ -133,7 +146,7 @@ export class CenterPanel {
     }
     if (this.activeTab === "quests") {
       const qSig = [...this.engine.sceneQuestSystem.quests.values()]
-        .map((q) => `${q.id}:${q.status}:${Object.values(q.progress).join("/")}`)
+        .map((q) => `${q.id}:${q.status}:${q.completions}:${Object.values(q.progress).join("/")}`)
         .join(",");
       return `quests|${qSig}`;
     }
@@ -147,7 +160,7 @@ export class CenterPanel {
     const locName =
       typeof scene.locationName === "function" ? scene.locationName(this.engine) : scene.locationName;
     const headerKey = this.engine.content.rules.enableClock
-      ? `${locName}|${scene.isIndoors}|${t.totalMinutes}|${t.weatherId}|${this.engine.settings.weekdayFormat}`
+      ? `${locName}|${scene.isIndoors}|${formatCalendarTime(t)}|${t.season}|${t.isDay}|${t.weatherId}|${this.engine.settings.weekdayFormat}`
       : `${locName}|${scene.isIndoors}`;
     if (headerKey === this.lastHeaderKey) return;
     this.lastHeaderKey = headerKey;
@@ -194,6 +207,12 @@ export class CenterPanel {
 
   private renderSceneView(container: HTMLElement): void {
     const scene = this.engine.sceneQuestSystem.getCurrentScene();
+
+    if (scene.shop) {
+      this.renderShopSceneView(container, scene);
+      return;
+    }
+
     const descText =
       typeof scene.description === "function" ? scene.description(this.engine) : scene.description;
 
@@ -285,6 +304,136 @@ export class CenterPanel {
     }
 
     container.appendChild(list);
+  }
+
+  /**
+   * Minimalist Proto23-style shop layout:
+   * - Scrollable 1-line stock rows (click row to buy 1; hover reveals 1/5/10/M batch controls)
+   * - Back/exit choice pinned to the bottom directly above the tab bar
+   */
+  private renderShopSceneView(
+    container: HTMLElement,
+    scene: ReturnType<GameEngine["sceneQuestSystem"]["getCurrentScene"]>,
+  ): void {
+    const shop = scene.shop!;
+    const shell = document.createElement("div");
+    shell.className = "shop-shell";
+
+    const colHead = document.createElement("div");
+    colHead.className = "shop-col-head";
+    colHead.innerHTML =
+      `<span>Item</span><span class="shop-col-right">Price</span><span class="shop-col-right">Stock</span>`;
+    shell.appendChild(colHead);
+
+    const body = document.createElement("div");
+    body.className = "shop-body";
+
+    const visibleItems = shop.items.filter(
+      (entry) => !entry.showWhen || this.engine.evaluateRequirement(entry.showWhen),
+    );
+
+    if (visibleItems.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "shop-empty";
+      empty.textContent = "Nothing in stock";
+      body.appendChild(empty);
+    } else {
+      for (const entry of visibleItems) {
+        const def = this.engine.content.items.get(entry.itemId);
+        if (!def) continue;
+        const rem = this.engine.getShopStockRemaining(shop.id, entry.itemId);
+        const price = this.engine.getShopItemPrice(entry.price);
+        const soldOut = rem !== null && rem <= 0;
+        const wealth = this.engine.player.wealth;
+        const maxByWealth = price > 0 ? Math.floor(wealth / price) : 99;
+        const maxBuy = rem === null ? maxByWealth : Math.min(rem, maxByWealth);
+        const canBuyOne = !soldOut && maxBuy >= 1;
+
+        const row = document.createElement("div");
+        row.className = `shop-row ${soldOut ? "is-sold-out" : !canBuyOne ? "is-unaffordable" : "is-buyable"}`;
+
+        const nameCell = document.createElement("div");
+        nameCell.className = "shop-name-cell";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "shop-item-name";
+        nameEl.textContent = def.name;
+        nameCell.appendChild(nameEl);
+
+        if (!soldOut) {
+          const quickBar = document.createElement("span");
+          quickBar.className = "shop-quick-bar";
+          const batches: Array<[string, number]> = [
+            ["1", 1],
+            ["5", 5],
+            ["10", 10],
+            ["M", maxBuy],
+          ];
+          for (const [tag, qty] of batches) {
+            const b = document.createElement("button");
+            b.className = "shop-qty-btn";
+            b.textContent = tag;
+            const ok = qty >= 1 && maxBuy >= qty;
+            b.disabled = !ok;
+            b.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (!ok) return;
+              this.tooltip.hide();
+              this.engine.buyShopItem(shop.id, entry.itemId, qty);
+            });
+            quickBar.appendChild(b);
+          }
+          nameCell.appendChild(quickBar);
+        }
+
+        const priceEl = document.createElement("span");
+        priceEl.className = "shop-item-price";
+        priceEl.textContent = `${price}c`;
+
+        const stockEl = document.createElement("span");
+        stockEl.className = "shop-item-stock";
+        stockEl.textContent = soldOut ? "sold out" : rem === null ? "∞" : String(rem);
+
+        if (canBuyOne) {
+          row.addEventListener("click", () => {
+            this.tooltip.hide();
+            this.engine.buyShopItem(shop.id, entry.itemId, 1);
+          });
+        }
+
+        this.tooltip.attach(row, () => ({
+          title: def.name,
+          body: def.description,
+          footer: `Price: ${price}c | Stock: ${rem === null ? "Unlimited" : rem}${
+            entry.restock === "daily" ? " (restocks daily)" : ""
+          }${canBuyOne ? " | Click to buy 1" : ""}`,
+        }));
+
+        row.append(nameCell, priceEl, stockEl);
+        body.appendChild(row);
+      }
+    }
+
+    shell.appendChild(body);
+
+    // Bottom-aligned navigation/exit choices pinned right above the tab bar
+    const footerList = document.createElement("div");
+    footerList.className = "shop-footer-choices";
+    for (const choice of scene.choices) {
+      if (!this.engine.isChoiceVisible(choice)) continue;
+      const enCheck = this.engine.evaluateChoiceEnabled(choice);
+      const btn = document.createElement("button");
+      btn.className = `choice-btn ${choice.tone ? `tone-${choice.tone}` : ""}`;
+      btn.disabled = !enCheck.enabled;
+      const labelText = this.engine.getChoiceLabel(choice);
+      const disabledHint = !enCheck.enabled && enCheck.reason ? ` (${enCheck.reason})` : "";
+      btn.textContent = labelText + disabledHint;
+      btn.addEventListener("click", () => this.engine.triggerChoice(choice.id));
+      footerList.appendChild(btn);
+    }
+    shell.appendChild(footerList);
+
+    container.appendChild(shell);
   }
 
   /** Ultra-dense 1-line 3-column Proto23-style skill table strips. */
@@ -404,13 +553,24 @@ export class CenterPanel {
         : "quest-status-active";
       const statusText = st.status === "ready" ? "ready to turn in" : st.status;
 
+      const questDesc =
+        typeof def.description === "function" ? def.description(this.engine) : def.description;
+      const readyLine = st.status === "ready" && def.readyHint
+        ? `<div class="quest-ready-hint">- ${escapeHtml(def.readyHint)}</div>`
+        : "";
+
+      const showDailyTag =
+        def.repeatable === "daily" && (!def.hideDailyTagOnFirst || st.completions >= 1);
+      const displayTitle = showDailyTag ? `[Daily] ${def.name}` : def.name;
+
       block.innerHTML =
         `<div class="quest-head">` +
-        `<span>${escapeHtml(def.name)}</span>` +
+        `<span>${escapeHtml(displayTitle)}</span>` +
         `<span class="${statusClass}">[${statusText}]</span>` +
         `</div>` +
-        `<div class="muted">${escapeHtml(def.description)}</div>` +
+        `<div class="muted">${escapeHtml(questDesc)}</div>` +
         objHtml +
+        readyLine +
         `<div class="muted">Reward: ${escapeHtml(def.rewardSummary)}</div>`;
       container.appendChild(block);
     }

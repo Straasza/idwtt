@@ -8,16 +8,17 @@ const WEEKDAYS_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "
 const WEEKDAYS_SHORT = ["Mon.", "Tue.", "Wed.", "Thu.", "Fri.", "Sat.", "Sun."];
 const WEEKDAYS_JP = ["月", "火", "水", "木", "金", "土", "日"];
 
+/** Chinese calendar seasonal mapping: Months 1-3 Spring, 4-6 Summer, 7-9 Autumn, 10-12 Winter. */
 export function seasonFromMonth(month1To12: number): Season {
-  if (month1To12 >= 3 && month1To12 <= 5) return "spring";
-  if (month1To12 >= 6 && month1To12 <= 8) return "summer";
-  if (month1To12 >= 9 && month1To12 <= 11) return "autumn";
+  if (month1To12 >= 1 && month1To12 <= 3) return "spring";
+  if (month1To12 >= 4 && month1To12 <= 6) return "summer";
+  if (month1To12 >= 7 && month1To12 <= 9) return "autumn";
   return "winter";
 }
 
 export function decomposeMinutes(totalMinutes: number): Omit<TimeState, "weatherId" | "weatherRemainingMinutes"> {
   const m = Math.max(0, Math.floor(totalMinutes));
-  const year = Math.floor(m / YEAR_MINUTES);
+  const year = Math.floor(m / YEAR_MINUTES) + 1;
   const totalMonths = Math.floor(m / MONTH_MINUTES);
   const totalDays = Math.floor(m / DAY_MINUTES);
   const totalHours = Math.floor(m / HOUR_MINUTES);
@@ -52,8 +53,10 @@ export function formatWeekday(dayOfWeek: number, format: WeekdayFormat): string 
   return WEEKDAYS_SHORT[idx]!;
 }
 
+/** Formats calendar time in crisp 5-minute display increments (:00, :05, :10, ...) without changing simulation pacing. */
 export function formatCalendarTime(time: TimeState): string {
-  const mm = time.minute < 10 ? `0${time.minute}` : `${time.minute}`;
+  const m5 = Math.floor(time.minute / 5) * 5;
+  const mm = m5 < 10 ? `0${m5}` : `${m5}`;
   return `${time.year}/${time.month}/${time.day} ${time.hour}:${mm}`;
 }
 

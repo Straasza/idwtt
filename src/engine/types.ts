@@ -261,6 +261,7 @@ export type QuestStatus = "active" | "ready" | "completed";
 export type Requirement =
   | { kind: "taskDone"; taskId: string; count?: number }
   | { kind: "questStatus"; questId: string; status: QuestStatus }
+  | { kind: "questDailyAvailable"; questId: string }
   | { kind: "dialogueSeen"; dialogueId: string }
   | { kind: "trialCompleted"; trialId: string; tierId?: string }
   | { kind: "skillLevel"; skillId: string; level: number }
@@ -377,6 +378,10 @@ export interface PlayerState {
   seenDialogues: string[];
   /** Completed Trials and their deterministic achieved tiers. */
   completedTrials: Record<string, TrialCompletionRecord>;
+  /** Lifetime count of items purchased per finite shop stock slot (`${shopId}:${itemId}`). */
+  shopPurchased: Record<string, number>;
+  /** Same-day purchase count per daily-restocking shop slot (`${shopId}:${itemId}`). */
+  shopDailyPurchased: Record<string, { day: number; count: number }>;
   flags: Record<string, boolean | number | string>;
   statsCounters: PlayerCounters;
 }
@@ -412,6 +417,8 @@ export interface ItemDef {
   description: string;
   category: ItemCategory;
   stackable: boolean;
+  /** Set false (or use category: "key") to prevent discarding from inventory. */
+  discardable?: boolean;
   value: number;
   rarity?: "common" | "uncommon" | "rare" | "epic";
   /** For equipment items */
@@ -619,6 +626,23 @@ export interface SceneChoice {
   action?: (ctx: EngineContext) => void;
 }
 
+export interface ShopStockEntry {
+  itemId: string;
+  price: number;
+  /** Maximum purchasable stock (-1 or omitted = unlimited). */
+  stock?: number;
+  /** When set to "daily", stock refreshes automatically at the start of each new calendar day. */
+  restock?: "daily";
+  showWhen?: Requirement;
+}
+
+export interface ShopDef {
+  id: string;
+  /** Section header shown above stock rows (defaults to "Wares"). */
+  title?: string;
+  items: ShopStockEntry[];
+}
+
 export interface SceneDef {
   id: string;
   /** Parent area containing this location (shown in Top-Center). */
@@ -632,6 +656,8 @@ export interface SceneDef {
   isIndoors: boolean;
   isDark?: boolean;
   description: string | ((ctx: EngineContext) => string);
+  /** Optional buyable shop inventory rendered inline in Bottom-Center. */
+  shop?: ShopDef;
   choices: SceneChoice[];
   onEnter?: (ctx: EngineContext) => void;
   onStayTick?: (ctx: EngineContext) => void;
@@ -649,12 +675,18 @@ export interface QuestObjectiveDef {
 export interface QuestDef {
   id: string;
   name: string;
-  description: string;
+  description: string | ((ctx: EngineContext) => string);
   giver?: string;
   objectives: QuestObjectiveDef[];
   rewardSummary: string;
   /** When true, meeting all objectives marks the quest "ready" instead of auto-completing until turned in. */
   manualTurnIn?: boolean;
+  /** Makes the quest refresh at the start of a new calendar day once completed (if not currently active/ready). */
+  repeatable?: "daily";
+  /** When true on a daily quest, omits the `[Daily]` journal tag during the first run (`completions === 0`). */
+  hideDailyTagOnFirst?: boolean;
+  /** Optional turn-in prompt shown in the Journal once status is "ready". */
+  readyHint?: string;
   onReady?: (ctx: EngineContext) => void;
   onComplete?: (ctx: EngineContext) => void;
 }
@@ -663,6 +695,10 @@ export interface QuestState {
   id: string;
   status: QuestStatus;
   progress: Record<string, number>;
+  /** Monotonic count of how many times this quest has been completed. */
+  completions: number;
+  /** Absolute calendar day (`Math.floor(totalMinutes / DAY_MINUTES)`) of the most recent completion. */
+  lastCompletedDay?: number;
 }
 
 export interface ToggleActionDef {
@@ -826,6 +862,8 @@ export interface SaveDataV1 {
     completedTasks?: Record<string, number>;
     seenDialogues?: string[];
     completedTrials?: Record<string, TrialCompletionRecord>;
+    shopPurchased?: Record<string, number>;
+    shopDailyPurchased?: Record<string, { day: number; count: number }>;
     flags: Record<string, boolean | number | string>;
     statsCounters: PlayerCounters;
   };
@@ -882,6 +920,10 @@ export interface EngineContext {
   evaluateTrial(trialId: string): TrialEvaluation | null;
   attemptTrial(trialId: string): TrialCompletionRecord | null;
   discardItem(uid: string, amount?: number): boolean;
+  isItemDiscardable(itemId: string): boolean;
+  getShopStockRemaining(shopId: string, itemId: string): number | null;
+  getShopItemPrice(basePrice: number): number;
+  buyShopItem(shopId: string, itemId: string, amount?: number): boolean;
   isItemEquipped(itemId: string): boolean;
   revealPanels(panels: Partial<RevealedPanels>): void;
   addBoredom(amount: number): number;
@@ -914,6 +956,8 @@ export interface EngineContext {
   retreatFromCombat(): void;
   startQuest(questId: string, initialProgress?: Record<string, number>): boolean;
   completeQuest(questId: string): boolean;
+  isDailyQuestAvailable(questId: string): boolean;
+  canStartQuest(questId: string): boolean;
   getQuestState(questId: string): QuestState | undefined;
   setFlag(key: string, value: boolean | number | string): void;
   getFlag(key: string, fallback: boolean): boolean;

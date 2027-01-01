@@ -5,6 +5,7 @@ import { Registry } from "../src/engine/registry.ts";
 import { formatRequirementSpec, req } from "../src/engine/requirements.ts";
 import { DAY_MINUTES } from "../src/engine/rules.ts";
 import { decodeSaveBase64, encodeSaveBase64 } from "../src/engine/save.ts";
+import { formatCalendarTime, seasonFromMonth } from "../src/engine/time.ts";
 import type { TrialDef } from "../src/engine/types.ts";
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -16,10 +17,30 @@ function expect(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
 }
 
-Deno.test("Time system advances minutes, days, seasons, and weather cleanly when enabled", () => {
+Deno.test("Time system starts at 1/1/1 7:00 (Chinese calendar), formats 5-min increments, and advances days cleanly", () => {
   const content = createGameContent();
   content.rules.enableClock = true;
   const engine = new GameEngine(content, { seed: 42 });
+  assert(formatCalendarTime(engine.time) === "1/1/1 7:00", "starts at 1/1/1 7:00");
+  assert(engine.time.season === "spring" && engine.time.dayOfWeek === 0, "starts Mon. in Spring");
+  assert(
+    seasonFromMonth(1) === "spring" &&
+      seasonFromMonth(4) === "summer" &&
+      seasonFromMonth(7) === "autumn" &&
+      seasonFromMonth(10) === "winter",
+    "Chinese calendar seasonal boundaries (1-3 Spring, 4-6 Summer, 7-9 Autumn, 10-12 Winter)",
+  );
+
+  // Same 1 min/tick pacing, but formatted display steps in 5-minute increments (:00 -> :05)
+  engine.tick();
+  engine.tick();
+  engine.tick();
+  engine.tick();
+  assert(engine.time.minute === 4, "internal pacing remains 1 min/tick");
+  assert(formatCalendarTime(engine.time) === "1/1/1 7:00", "minutes 0-4 display as :00");
+  engine.tick();
+  assert(formatCalendarTime(engine.time) === "1/1/1 7:05", "minute 5 steps display to :05");
+
   const startMin = engine.time.totalMinutes;
   let dayEvents = 0;
   engine.events.on("dayPassed", () => dayEvents++);
@@ -35,7 +56,9 @@ Deno.test("Time system advances minutes, days, seasons, and weather cleanly when
 });
 
 Deno.test("When enableClock is false, silent ticks advance skills without advancing calendar", () => {
-  const engine = new GameEngine(createGameContent(), { seed: 42 });
+  const content = createGameContent();
+  content.rules.enableClock = false;
+  const engine = new GameEngine(content, { seed: 42 });
   const startMin = engine.time.totalMinutes;
   for (let i = 0; i < 55; i++) {
     engine.tick();
@@ -173,11 +196,12 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   for (let i = 0; i < 10; i++) engine.tick();
   expect(engine.activeDialogue?.lines.length === 4, "Mu appends 'Bored already?' line");
 
-  // Follow Mu to Servant's Room (2s) -> moves scene keeping Mu dialogue (now ENDable) + starts 3/10 quest
+  // Follow Mu to Servant's Room (2s) -> moves scene keeping Mu dialogue (now ENDable), reveals Message Log, starts 3/10 quest
   expect(engine.triggerChoice("ch0_follow_mu_room"), "start Follow Mu to room");
   engine.tick();
   engine.tick();
   expect(engine.currentSceneId === "servant_quarters", "arrived in Servant's Room");
+  expect(engine.player.revealedPanels.log === true, "message log fades in upon arriving at Servant's Room");
   expect(engine.activeDialogue?.canEnd === true, "can END Mu dialogue once she takes her leave");
   expect(engine.activeDialogue?.lines.length === 5, "Mu room line appended across scene transition");
   const q = engine.getQuestState("tidy_courtyard");
@@ -259,9 +283,95 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   expect(!afterLeaveDesc.startsWith("Courtyard swept!"), "one-time notice cleared after leaving Courtyard");
   expect(engine.triggerChoice("ch0_to_market"), "travel to Mortal Market");
   expect(engine.currentSceneId === "mortal_market", "arrived at Mortal Market");
-  expect(engine.triggerChoice("ch0_market_to_courtyard"), "return from Mortal Market to Courtyard");
 
-  // After 'Bored already?' (ch0_sweep_3), discarding broomstick no longer triggers Mu's defiance dialogue
+  // Visit General Store -> Shopkeeper Po greets with END; Plum Wine (1x @ 50c, restocks daily)
+  expect(engine.triggerChoice("ch0_visit_general_store"), "visit General Store");
+  expect(engine.currentSceneId === "general_store", "arrived at General Store");
+  expect(engine.activeDialogue?.speaker === "Shopkeeper Po", "Shopkeeper Po greets");
+  expect(engine.activeDialogue?.canEnd === true, "Shopkeeper Po dialogue has END");
+  expect(engine.getShopStockRemaining("general_store_shop", "plum_wine") === 1, "Plum Wine starts with 1x stock");
+  engine.giveWealth(50);
+  expect(engine.buyShopItem("general_store_shop", "plum_wine", 1), "buy 1x Plum Wine for 50c");
+  expect(engine.getShopStockRemaining("general_store_shop", "plum_wine") === 0, "Plum Wine sold out for today");
+  expect(!engine.buyShopItem("general_store_shop", "plum_wine", 1), "cannot buy a second Plum Wine same day");
+  engine.removeItem("plum_wine", 1);
+  expect(engine.triggerChoice("ch0_general_back_market"), "back to Mortal Market");
+
+  // Visit Apothecary -> Apothecary Duan gives non-discardable crate, updates quest to ready
+  expect(engine.triggerChoice("ch0_visit_apothecary"), "visit Apothecary");
+  expect(engine.currentSceneId === "apothecary", "arrived at Apothecary");
+  expect(engine.activeDialogue?.speaker === "Apothecary Duan", "Apothecary Duan greets");
+  const pickupOpt = engine.activeDialogue?.choices?.find((c) => c.id === "pickup_fasting_pills");
+  assert(pickupOpt, "pickup fasting pills option shown");
+  pickupOpt.action(engine);
+  const crate = engine.inventory.find((i) => i.itemId === "crate_fasting_pills");
+  assert(crate, "received Crate of Fasting Pills");
+  expect(!engine.discardItem(crate.uid), "Crate of Fasting Pills cannot be discarded");
+  expect(engine.getQuestState("fasting_pills_delivery")?.status === "ready", "quest ready to turn in to Mu");
+
+  // Apothecary shop: 10x Fasting Pill @ 30c each; buying deducts wealth & stock
+  expect(engine.getShopStockRemaining("apothecary_shop", "fasting_pill") === 10, "starts with 10 pills in stock");
+  expect(!engine.buyShopItem("apothecary_shop", "fasting_pill", 1), "cannot buy at 10c wealth");
+  engine.giveWealth(30);
+  expect(engine.buyShopItem("apothecary_shop", "fasting_pill", 1), "buy 1 Fasting Pill for 30c");
+  expect(engine.getShopStockRemaining("apothecary_shop", "fasting_pill") === 9, "stock decremented to 9");
+  expect(engine.hasItem("fasting_pill", 1), "Fasting Pill added to inventory");
+
+  // Consuming Fasting Pill restores +50 energy and applies -25% energyDrain buff for 300s
+  const baseDrain = engine.player.derived.energyDrainPerTick;
+  engine.player.energy = 20;
+  const boughtPill = engine.inventory.find((i) => i.itemId === "fasting_pill");
+  assert(boughtPill, "has bought fasting pill");
+  expect(engine.useItem(boughtPill.uid), "use Fasting Pill");
+  expect(engine.player.energy === 70, "Fasting Pill restored +50 energy");
+  expect(engine.hasEffect("fasting_pill_buff"), "Fasting buff applied");
+  const buff = engine.effects.find((e) => e.effectId === "fasting_pill_buff");
+  expect(buff?.remainingTicks === 300, "Fasting buff lasts 300s");
+  expect(
+    Math.abs(engine.player.derived.energyDrainPerTick - baseDrain * 0.75) < 1e-6,
+    "Fasting buff reduces energy drain by 25%",
+  );
+
+  // Return crate to Mu in Servant Labor Hall -> [✓], +10c, +5 Fasting Pills
+  expect(engine.triggerChoice("ch0_apothecary_back_market"), "back to Mortal Market");
+  expect(engine.triggerChoice("ch0_market_to_courtyard"), "return from Mortal Market to Courtyard");
+  expect(engine.triggerChoice("ch0_to_labor_hall"), "head to Servant Labor Hall");
+  expect(muLabel() === "[✓] Talk to Mu", "Mu shows [✓] when ready to turn in crate");
+  const wealthPreCrate = engine.player.wealth;
+  expect(engine.triggerChoice("ch0_hall_talk_mu"), "talk to Mu with crate");
+  const turnInCrateOpt = engine.activeDialogue?.choices?.find((c) => c.id === "turn_in_fasting_pills");
+  assert(turnInCrateOpt, "crate turn-in option shown");
+  turnInCrateOpt.action(engine);
+  expect(!engine.hasItem("crate_fasting_pills", 1), "crate handed over");
+  expect(engine.getQuestState("fasting_pills_delivery")?.status === "completed", "quest completed");
+  expect(engine.player.wealth === wealthPreCrate + 10, "crate turn-in awards +10c");
+  expect(engine.hasItem("fasting_pill", 5), "crate turn-in awards +5 Fasting Pills");
+  expect(muLabel() === "Talk to Mu", "quest badge clears after all Mu quests completed");
+
+  // Save/load preserves shopPurchased & shopDailyPurchased remaining stock; new day restocks Plum Wine
+  const savedAfterShop = encodeSaveBase64(engine.exportSave());
+  const restoredShop = new GameEngine(createGameContent(), { seed: 101 });
+  restoredShop.loadSave(decodeSaveBase64(savedAfterShop));
+  expect(
+    restoredShop.getShopStockRemaining("apothecary_shop", "fasting_pill") === 9,
+    "remaining finite shop stock preserved across save/load",
+  );
+  expect(
+    restoredShop.getShopStockRemaining("general_store_shop", "plum_wine") === 0,
+    "same-day daily shop depletion preserved across save/load",
+  );
+  restoredShop.timeSystem.advance(DAY_MINUTES);
+  expect(
+    restoredShop.getShopStockRemaining("general_store_shop", "plum_wine") === 1,
+    "daily-restocking Plum Wine refreshes to 1x on new day",
+  );
+  expect(
+    restoredShop.getShopStockRemaining("apothecary_shop", "fasting_pill") === 9,
+    "non-daily finite Apothecary stock stays at 9 on new day",
+  );
+
+  // Return to Courtyard and verify broomstick discard cutoff after 'Bored already?'
+  expect(engine.triggerChoice("ch0_hall_to_courtyard"), "return to Courtyard");
   engine.closeDialogue();
   const broomAfter = engine.inventory.find((i) => i.itemId === "broomstick");
   assert(broomAfter, "still has broomstick");
@@ -674,4 +784,73 @@ Deno.test("dialogueBuilder compiles nested multi-turn inline replies into flat D
     engine.activeDialogue?.dialogueId === "duan_test__ask_why__offer_help",
     "nested turn-3 reply opened cleanly",
   );
+});
+
+Deno.test("Daily sweeping quest: first run counts as Day 1, refreshes only on new day when inactive, never re-locks progression", () => {
+  const engine = new GameEngine(createGameContent(), { seed: 808 });
+  expect(engine.content.rules.enableClock === true, "clock is enabled by default");
+
+  // Complete first sweeping quest on Day 1
+  engine.startQuest("tidy_courtyard", { sweep_courtyard: 10 });
+  const q1 = engine.getQuestState("tidy_courtyard");
+  expect(q1?.status === "ready" && q1.completions === 0, "first run ready with completions=0 (no Daily tag yet)");
+  engine.moveToScene("servant_labor_hall");
+  expect(engine.triggerChoice("ch0_hall_talk_mu"), "talk to Mu for 1st turn-in");
+  const firstTurnIn = engine.activeDialogue?.choices?.find((c) => c.id === "turn_in_tidy_courtyard");
+  assert(firstTurnIn, "first-time turn-in option shown");
+  firstTurnIn.action(engine);
+  expect(engine.getQuestState("tidy_courtyard")?.completions === 1, "completions incremented to 1");
+  expect(!engine.isDailyQuestAvailable("tidy_courtyard"), "cannot retake daily on same day as first completion");
+
+  // Complete fasting_pills_delivery so Mu's badge reflects daily sweeping cleanly
+  engine.completeQuest("fasting_pills_delivery");
+  expect(engine.getDialogueQuestBadge("mu_labor_hall") === "", "no Mu badge on Day 1 after both quests done");
+
+  // Advance calendar into Day 2 -> daily refreshes, Mu shows [!]
+  engine.timeSystem.advance(DAY_MINUTES);
+  expect(engine.isDailyQuestAvailable("tidy_courtyard"), "daily refreshes at start of Day 2");
+  expect(engine.getDialogueQuestBadge("mu_labor_hall") === "[!] ", "Mu shows [!] for daily sweeping on Day 2");
+
+  // Accept daily -> resets progress to 0/10, keeps completions=1 (so req.questDone stays true!)
+  expect(engine.triggerChoice("ch0_hall_talk_mu"), "talk to Mu on Day 2");
+  const acceptDaily = engine.activeDialogue?.choices?.find((c) => c.id === "accept_daily_sweep");
+  assert(acceptDaily, "accept daily option shown");
+  acceptDaily.action(engine);
+  const q2 = engine.getQuestState("tidy_courtyard");
+  expect(q2?.status === "active" && q2.progress.sweep_courtyard === 0, "daily starts fresh at 0/10");
+  expect(q2?.completions === 1, "completions stays 1 during daily run (shows [Daily] tag)");
+  expect(engine.evaluateRequirement(req.questDone("tidy_courtyard")), "monotonic questDone stays true during daily re-run");
+
+  // Advance across midnight into Day 3 while daily is still active -> must NOT refresh or wipe progress
+  q2!.progress.sweep_courtyard = 4;
+  engine.timeSystem.advance(DAY_MINUTES);
+  expect(!engine.isDailyQuestAvailable("tidy_courtyard"), "daily does not refresh while already active");
+  expect(engine.getQuestState("tidy_courtyard")?.progress.sweep_courtyard === 4, "in-progress sweeps preserved across day boundary");
+
+  // Finish 10/10 on Day 3 -> Mu offers daily turn-in (+10c), NOT first-time turn-in
+  const wealthBefore = engine.player.wealth;
+  q2!.progress.sweep_courtyard = 9;
+  engine.events.emit("taskCompleted", { sceneId: "stewards_courtyard", choiceId: "ch0_sweep_infinite" });
+  expect(engine.getQuestState("tidy_courtyard")?.status === "ready", "daily marks ready at 10/10");
+  expect(engine.getDialogueQuestBadge("mu_labor_hall") === "[✓] ", "Mu shows [✓] for ready daily");
+  expect(engine.triggerChoice("ch0_hall_talk_mu"), "talk to Mu to turn in daily");
+  expect(
+    !engine.activeDialogue?.choices?.some((c) => c.id === "turn_in_tidy_courtyard"),
+    "first-time turn-in does not reappear on daily run",
+  );
+  const dailyTurnIn = engine.activeDialogue?.choices?.find((c) => c.id === "turn_in_daily_sweep");
+  assert(dailyTurnIn, "daily turn-in option shown");
+  dailyTurnIn.action(engine);
+  expect(engine.player.wealth === wealthBefore + 10, "daily turn-in awards 10c");
+  expect(engine.getQuestState("tidy_courtyard")?.completions === 2, "completions incremented to 2");
+  expect(!engine.isDailyQuestAvailable("tidy_courtyard"), "unavailable again on Day 3 after turning in on Day 3");
+
+  // Save/load roundtrip preserves completions & lastCompletedDay
+  const saved = encodeSaveBase64(engine.exportSave());
+  const loaded = new GameEngine(createGameContent(), { seed: 808 });
+  loaded.loadSave(decodeSaveBase64(saved));
+  expect(loaded.getQuestState("tidy_courtyard")?.completions === 2, "completions persisted");
+  expect(!loaded.isDailyQuestAvailable("tidy_courtyard"), "same-day lock persisted");
+  loaded.timeSystem.advance(DAY_MINUTES);
+  expect(loaded.isDailyQuestAvailable("tidy_courtyard"), "refreshes cleanly on Day 4 after load");
 });

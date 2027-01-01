@@ -86,11 +86,34 @@ export const ITEM_DEFS: ItemDef[] = [
   {
     id: "plum_wine",
     name: "Plum Wine",
-    description: "Cheap, sweet rice wine from the outskirts stalls. Popular with older servants.",
+    description: "Sweet rice wine from the outskirts stalls. Popular with older servants.",
     category: "consumable",
     stackable: true,
-    value: 8,
+    value: 50,
     rarity: "common",
     restoreEnergy: 20,
+  },
+  {
+    id: "fasting_pill",
+    name: "Fasting Pill",
+    description:
+      "A chalky pill pressed from coarse spirit grain. Restores 50 Energy and reduces stamina cost by 25% for 300s.",
+    category: "consumable",
+    stackable: true,
+    value: 30,
+    rarity: "uncommon",
+    restoreEnergy: 50,
+    applyEffect: { effectId: "fasting_pill_buff", duration: 300 },
+  },
+  {
+    id: "crate_fasting_pills",
+    name: "Crate of Fasting Pills",
+    description:
+      "A sealed wooden crate of fasting pills from Apothecary Duan, bound for Senior Servant Mu in the Servant Labor Hall.",
+    category: "key",
+    stackable: false,
+    discardable: false,
+    value: 0,
+    rarity: "uncommon",
   },
 ];

@@ -923,6 +923,182 @@ body {
 .quest-status-ready { color: var(--jade-deep); font-weight: 700; }
 .quest-status-done { color: var(--celadon); }
 
+.quest-ready-hint {
+  color: var(--jade-deep);
+}
+
+/* --- Minimalist Proto23-Style Shop Layout (Bottom-Center) --- */
+
+.shop-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.shop-col-head {
+  display: grid;
+  grid-template-columns: 1fr 72px 64px;
+  gap: 6px;
+  padding: 2px 8px;
+  background: var(--parchment-aged);
+  border-bottom: 1px solid var(--walnut);
+  font-size: 0.8em;
+  color: var(--walnut);
+}
+
+.shop-col-right {
+  text-align: right;
+}
+
+.shop-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--parchment);
+}
+
+.shop-empty {
+  padding: 28px 8px;
+  text-align: center;
+  color: var(--bronze);
+  font-size: 0.88em;
+}
+
+.shop-row {
+  display: grid;
+  grid-template-columns: 1fr 72px 64px;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 8px;
+  height: 26px;
+  border-bottom: 1px solid var(--bronze);
+  background: var(--parchment);
+  font-size: 0.92em;
+}
+
+.shop-row:nth-child(even) {
+  background: var(--parchment-aged);
+}
+
+.shop-row.is-buyable {
+  cursor: pointer;
+}
+
+.shop-row.is-buyable:hover {
+  background: var(--jade-deep);
+  color: var(--gold-pale);
+}
+
+.shop-row.is-buyable:hover .shop-item-price,
+.shop-row.is-buyable:hover .shop-item-stock {
+  color: var(--gold-pale);
+}
+
+.shop-row.is-unaffordable .shop-item-price {
+  color: var(--cinnabar);
+}
+
+.shop-row.is-sold-out {
+  color: var(--bronze);
+}
+
+.shop-row.is-sold-out .shop-item-price,
+.shop-row.is-sold-out .shop-item-stock {
+  color: var(--bronze);
+}
+
+.shop-name-cell {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.shop-item-name {
+  align-self: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shop-quick-bar {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  visibility: hidden;
+  flex-shrink: 0;
+}
+
+.shop-row:hover .shop-quick-bar {
+  visibility: visible;
+}
+
+@media (hover: none) {
+  .shop-quick-bar {
+    visibility: visible;
+  }
+}
+
+.shop-qty-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid var(--walnut);
+  background: var(--parchment);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0;
+  min-width: 26px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.shop-qty-btn:last-child {
+  border-right: 1px solid var(--walnut);
+}
+
+.shop-qty-btn:hover:not(:disabled) {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+.shop-qty-btn:disabled {
+  background: var(--parchment-aged);
+  color: var(--bronze);
+  border-color: var(--bronze);
+  cursor: default;
+}
+
+.shop-item-price {
+  align-self: center;
+  text-align: right;
+  color: var(--walnut);
+}
+
+.shop-item-stock {
+  align-self: center;
+  text-align: right;
+  font-size: 0.92em;
+  color: var(--jade-deep);
+}
+
+.shop-footer-choices {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid var(--walnut);
+}
+
+.shop-footer-choices .choice-btn:last-child {
+  border-bottom: none;
+}
+
 /* --- Inventory Panel (Dense 1-Line Click-to-Act Rows) --- */
 
 .inv-tabs {
@@ -983,6 +1159,7 @@ body {
 .inv-item:hover .inv-cat-weapon,
 .inv-item:hover .inv-cat-armor,
 .inv-item:hover .inv-cat-consumable,
+.inv-item:hover .inv-cat-key,
 .inv-item:hover .inv-cat-material {
   color: var(--gold-pale);
 }
@@ -990,6 +1167,7 @@ body {
 .inv-cat-weapon { color: var(--cinnabar); }
 .inv-cat-armor { color: var(--jade-deep); }
 .inv-cat-consumable { color: var(--walnut); }
+.inv-cat-key { color: var(--bronze); }
 .inv-cat-material { color: var(--ink); }
 
 .inv-right {

@@ -125,6 +125,7 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
         }
         break;
       case "questStatus":
+      case "questDailyAvailable":
         if (!pack.quests.has(r.questId)) {
           err(path, `Requirement references unknown questId "${r.questId}".`);
         }
@@ -215,8 +216,30 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
     }
   };
 
-  // Validate Scene choices (requirements + executable effects)
+  // Validate Scene choices (requirements + executable effects) and Scene shops
+  const shopIds = new Set<string>();
   for (const scene of pack.scenes.all()) {
+    if (scene.shop) {
+      if (shopIds.has(scene.shop.id)) {
+        err(`scenes.${scene.id}.shop`, `Duplicate shop ID "${scene.shop.id}".`);
+      }
+      shopIds.add(scene.shop.id);
+      const seenItems = new Set<string>();
+      for (const entry of scene.shop.items) {
+        const entryPath = `scenes.${scene.id}.shop.${entry.itemId}`;
+        if (!pack.items.has(entry.itemId)) {
+          err(entryPath, `Shop item "${entry.itemId}" does not exist.`);
+        }
+        if (seenItems.has(entry.itemId)) {
+          err(entryPath, `Duplicate shop item "${entry.itemId}" in shop "${scene.shop.id}".`);
+        }
+        seenItems.add(entry.itemId);
+        if (entry.price < 0) {
+          err(entryPath, `Shop item price (${entry.price}) cannot be negative.`);
+        }
+        checkRequirement(entry.showWhen, `${entryPath}.showWhen`);
+      }
+    }
     for (const choice of scene.choices) {
       const basePath = `scenes.${scene.id}.choices.${choice.id}`;
       checkRequirement(choice.showWhen, `${basePath}.showWhen`);

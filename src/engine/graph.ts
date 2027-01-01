@@ -309,6 +309,7 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
         `Scene ID: ${scene.id}`,
         `Area: ${staticAreaLabel(scene)}`,
         `Choices: ${scene.choices.length}`,
+        ...(scene.shop ? [`Shop: ${scene.shop.id} (${scene.shop.items.length} wares)`] : []),
         ...(scene.isIndoors ? ["Indoors"] : ["Outdoors"]),
       ],
     });
@@ -363,7 +364,7 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
       group,
       details: [
         `Quest ID: ${quest.id}`,
-        quest.description,
+        typeof quest.description === "string" ? quest.description : "(dynamic description)",
         ...quest.objectives.map((o) => `Objective: ${o.description} (0/${o.target})`),
         `Reward: ${quest.rewardSummary}`,
         ...(quest.manualTurnIn ? ["Turn-in: manual (report back to NPC)"] : []),
@@ -721,10 +722,23 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     }
   };
 
-  // 5. Wire Scene choices.
+  // 5. Wire Scene choices & shop stock items.
   for (const scene of pack.scenes.all()) {
     const group = scene.group ?? "main";
     const sceneNid = nodeIdFor("scene", scene.id);
+
+    for (const entry of scene.shop?.items ?? []) {
+      const itemNid = ensureConditionOrItemNode("item", entry.itemId, group);
+      const stockTxt = entry.stock !== undefined && entry.stock >= 0
+        ? ` x${entry.stock}${entry.restock === "daily" ? "/day" : ""}`
+        : "";
+      addEdge(sceneNid, itemNid, "produces", {
+        label: `sells ${entry.price}c${stockTxt}`,
+        monotonic: false,
+        dashed: true,
+        broken: !pack.items.has(entry.itemId),
+      });
+    }
 
     for (const choice of scene.choices) {
       const taskNid = nodeIdFor("task", choice.id);

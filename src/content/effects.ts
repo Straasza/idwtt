@@ -25,4 +25,15 @@ export const EFFECT_DEFS: StatusEffectDef[] = [
       { target: "energyEfficiencyBonus", flat: 0.15 },
     ],
   },
+  {
+    id: "fasting_pill_buff",
+    name: "Fasting",
+    description: "Sustained by a fasting pill. -25% stamina cost / energy drain.",
+    kind: "buff",
+    badge: "FP",
+    color: "#3d757a",
+    modifiers: () => [
+      { target: "energyDrain", mult: 0.75 },
+    ],
+  },
 ];

@@ -21,7 +21,7 @@ export function createGameContent(): ContentPack {
   return {
     gameTitle: "I Don't Want to Train!",
     rules: createDefaultRules({
-      enableClock: false,
+      enableClock: true,
       startSceneId: "stewards_courtyard",
       respawnSceneId: "bedroom",
       startTitleId: "reluctant_sleeper",

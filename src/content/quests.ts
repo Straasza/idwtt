@@ -8,6 +8,9 @@ export const QUEST_DEFS: QuestDef[] = [
     description:
       "Finish sweeping the Courtyard and report back to Senior Servant Mu in the Servant Labor Hall.",
     manualTurnIn: true,
+    repeatable: "daily",
+    hideDailyTagOnFirst: true,
+    readyHint: "Report back to Senior Servant Mu (Servant Labor Hall)",
     objectives: [
       {
         id: "sweep_courtyard",
@@ -36,22 +39,29 @@ export const QUEST_DEFS: QuestDef[] = [
     id: "fasting_pills_delivery",
     name: "Late Fasting Pills",
     giver: "Senior Servant Mu",
-    description:
-      "Senior Servant Mu's latest delivery of fasting pills is overdue. Check on Apothecary Duan in the Mortal Market.",
+    description: (ctx) =>
+      ctx.getQuestState("fasting_pills_delivery")?.status === "ready"
+        ? "You picked up the Crate of Fasting Pills from Apothecary Duan. Turn it in to Senior Servant Mu in the Servant Labor Hall."
+        : "Senior Servant Mu's latest delivery of fasting pills is overdue. Check on Apothecary Duan in the Mortal Market.",
     manualTurnIn: true,
+    readyHint: "Turn in Crate of Fasting Pills to Senior Servant Mu (Servant Labor Hall)",
     objectives: [
       {
         id: "check_duan",
-        description: "Check on Apothecary Duan in the Mortal Market",
+        description: "Pick up the fasting pills from Apothecary Duan",
         target: 1,
-        event: "taskCompleted",
+        event: "itemAdded",
         progress: (payload) => {
-          const ev = payload as { choiceId: string };
-          return ev.choiceId === "ch0_talk_duan" ? 1 : 0;
+          const ev = payload as { itemId: string };
+          return ev.itemId === "crate_fasting_pills" ? 1 : 0;
         },
       },
     ],
-    rewardSummary: "TBD",
+    rewardSummary: "10c, 5× Fasting Pill",
+    onComplete: (ctx) => {
+      ctx.giveWealth(10);
+      ctx.giveItem("fasting_pill", 5);
+    },
   },
   {
     id: "prove_you_tried",

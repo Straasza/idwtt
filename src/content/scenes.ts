@@ -124,6 +124,9 @@ export const SCENE_DEFS: SceneDef[] = [
           openDialogue: "mu_quarters",
           startQuest: { questId: "tidy_courtyard", initialProgress: { sweep_courtyard: 3 } },
         },
+        action: (ctx) => {
+          ctx.revealPanels({ log: true });
+        },
       },
       {
         id: "ch0_sweep_infinite",
@@ -248,9 +251,61 @@ export const SCENE_DEFS: SceneDef[] = [
       "Simple stalls line the sect outskirts; servants and merchants gather here to trade basic goods.",
     choices: [
       {
+        id: "ch0_visit_general_store",
+        label: "=> Visit General Store",
+        effects: { moveToScene: "general_store", openDialogue: "po_shop" },
+      },
+      {
+        id: "ch0_visit_apothecary",
+        label: "=> Visit Apothecary",
+        effects: { moveToScene: "apothecary", openDialogue: "duan_shop" },
+      },
+      {
         id: "ch0_market_to_courtyard",
         label: "<= Return to Courtyard",
         effects: { moveToScene: "stewards_courtyard" },
+      },
+    ],
+  },
+  {
+    id: "general_store",
+    areaName: "Sect Outskirts",
+    locationName: "General Store",
+    isIndoors: true,
+    description: "",
+    shop: {
+      id: "general_store_shop",
+      title: "General Store",
+      items: [
+        { itemId: "plum_wine", price: 50, stock: 1, restock: "daily" },
+      ],
+    },
+    choices: [
+      {
+        id: "ch0_general_back_market",
+        label: "<= Back to Mortal Market",
+        effects: { moveToScene: "mortal_market" },
+      },
+    ],
+  },
+  {
+    id: "apothecary",
+    areaName: "Sect Outskirts",
+    locationName: "Apothecary",
+    isIndoors: true,
+    description: "",
+    shop: {
+      id: "apothecary_shop",
+      title: "Apothecary",
+      items: [
+        { itemId: "fasting_pill", price: 30, stock: 10 },
+      ],
+    },
+    choices: [
+      {
+        id: "ch0_apothecary_back_market",
+        label: "<= Back to Mortal Market",
+        effects: { moveToScene: "mortal_market" },
       },
     ],
   },

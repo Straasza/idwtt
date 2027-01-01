@@ -92,16 +92,18 @@ export class InventoryPanel {
         right.appendChild(eq);
       }
 
-      const delBtn = document.createElement("button");
-      delBtn.className = "inv-del";
-      delBtn.textContent = "x";
-      delBtn.title = "Discard";
-      delBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        this.tooltip.hide();
-        this.engine.discardItem(inst.uid, 1);
-      });
-      right.appendChild(delBtn);
+      if (this.engine.isItemDiscardable(def.id)) {
+        const delBtn = document.createElement("button");
+        delBtn.className = "inv-del";
+        delBtn.textContent = "x";
+        delBtn.title = "Discard";
+        delBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this.tooltip.hide();
+          this.engine.discardItem(inst.uid, 1);
+        });
+        right.appendChild(delBtn);
+      }
 
       row.addEventListener("click", () => {
         this.tooltip.hide();
@@ -120,6 +122,7 @@ export class InventoryPanel {
         }
         if (def.equipSlot) hints.push(eqSlot ? "Click to unequip" : "Click to equip");
         else if (def.category === "consumable") hints.push("Click to use");
+        if (!this.engine.isItemDiscardable(def.id)) hints.push("Quest item (cannot discard)");
         return {
           title: def.name,
           body: def.description,
@@ -173,6 +176,7 @@ export class InventoryPanel {
       return "inv-cat-armor";
     }
     if (def.category === "consumable") return "inv-cat-consumable";
+    if (def.category === "key") return "inv-cat-key";
     return "inv-cat-material";
   }
 

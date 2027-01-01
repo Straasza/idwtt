@@ -8,8 +8,8 @@ Nothing here is locked in code yet—items move into `src/engine/` and `src/cont
 ## 1. Core Architecture & Pacing Decisions
 
 ### Clock & Simulation Loop
-- **Clock disabled for now (`rules.enableClock = false`):** Hide calendar/season/weather/moon UI and pause calendar advancement. Silent 1-tick simulation loop remains active for combat rounds, energy decay, status effects, timed tasks, and skill progression.
-- *(Revisit later for Tournament Hall scheduling: either re-enable a lightweight day counter or trigger tournaments via progression milestones/cooldowns.)*
+- **Clock re-enabled (`rules.enableClock = true`):** Calendar, weekday, season, weather, and lunar phase advance live and drive daily quest refreshes (`repeatable: "daily"`).
+- *(Future: periodic shop stock restocks and Tournament Hall scheduling on calendar boundaries.)*
 
 ### Top-Center "Active Encounter" Panel (Combat OR Dialogue)
 - Top-Center serves as the **Active Encounter** panel—blank when idle, displaying **Combat** (Cinnabar `#8c2a37` plaque) *or* **NPC Dialogue** (Deep Jade `#3d757a` plaque), never both simultaneously.
