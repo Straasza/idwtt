@@ -105,6 +105,17 @@ export const MU_DIALOGUES = collectDialogues(
           lines: "Thank you, take a few for your trouble.",
         },
       },
+      {
+        id: "ask_about_old_bai",
+        label: "Ask about the drunk old man",
+        hideWhen: req.dialogueSeen("mu_about_old_bai"),
+        reply: {
+          id: "mu_about_old_bai",
+          cosmetic: true,
+          lines:
+            "Oh, Old Bai? He's a drunk, but he's wiser than he lets on -- try asking him for advice one of these days.",
+        },
+      },
     ],
   }),
 

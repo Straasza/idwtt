@@ -387,8 +387,12 @@ export class GameEngine implements EngineContext {
     this.events.emit("log", entry);
   }
 
-  clearLogs(): void {
-    this.logs.length = 0;
+  clearLogs(keepLast = 0): void {
+    if (keepLast <= 0) {
+      this.logs.length = 0;
+    } else if (this.logs.length > keepLast) {
+      this.logs.splice(0, this.logs.length - keepLast);
+    }
     this.events.emit("stateChanged", { reason: "clearLogs" });
   }
 
@@ -439,6 +443,12 @@ export class GameEngine implements EngineContext {
   giveSkillXp(skillId: string, amount: number, applyMultiplier = true): void {
     const globalSkillMult = this.statsSystem.pipeline.apply("skillExpGain", 1);
     this.skillSystem.grantXp(skillId, amount, applyMultiplier, this, globalSkillMult);
+  }
+
+  unlockSkill(skillId: string, minLevel = 1): boolean {
+    const ok = this.skillSystem.unlockAtLevel(skillId, minLevel, this);
+    if (ok) this.events.emit("stateChanged", { reason: "skill" });
+    return ok;
   }
 
   giveExp(amount: number, raw = false): void {
@@ -775,7 +785,8 @@ export class GameEngine implements EngineContext {
       },
     }));
 
-    this.openDialogue(def.speaker, "", def.canEnd ?? true, undefined, {
+    const speakerName = typeof def.speaker === "function" ? def.speaker(this) : def.speaker;
+    this.openDialogue(speakerName, "", def.canEnd ?? true, undefined, {
       dialogueId: def.id,
       appendIfSameSpeaker: def.appendIfSameSpeaker ?? true,
       lines,
@@ -807,6 +818,9 @@ export class GameEngine implements EngineContext {
     }
     if (effects.unlockAction) {
       this.unlockAction(effects.unlockAction);
+    }
+    for (const sk of effects.unlockSkills ?? []) {
+      this.unlockSkill(sk.skillId, sk.level ?? 1);
     }
     if (effects.completeQuest) {
       this.completeQuest(effects.completeQuest);
@@ -857,6 +871,7 @@ export class GameEngine implements EngineContext {
   getDialogueQuestBadge(dialogueId: string): string {
     const def = this.content.dialogues.get(dialogueId);
     if (!def) return "";
+    const speakerName = typeof def.speaker === "function" ? def.speaker(this) : def.speaker;
 
     const visibleOpts = (def.options ?? []).filter((opt) => this.isDialogueOptionVisible(opt));
     for (const opt of visibleOpts) {
@@ -864,7 +879,7 @@ export class GameEngine implements EngineContext {
       if (cq && this.getQuestState(cq)?.status === "ready") return "[✓] ";
     }
     for (const q of this.content.quests.all()) {
-      if (q.giver === def.speaker && this.getQuestState(q.id)?.status === "ready") return "[✓] ";
+      if (q.giver === speakerName && this.getQuestState(q.id)?.status === "ready") return "[✓] ";
     }
     for (const opt of visibleOpts) {
       const sq = opt.effects?.startQuest;
@@ -872,7 +887,7 @@ export class GameEngine implements EngineContext {
       if (sqId && !opt.effects?.completeQuest && this.canStartQuest(sqId)) return "[!] ";
     }
     for (const q of this.content.quests.all()) {
-      if (q.giver === def.speaker && this.getQuestState(q.id)?.status === "active") return "[?] ";
+      if (q.giver === speakerName && this.getQuestState(q.id)?.status === "active") return "[?] ";
     }
     return "";
   }
@@ -1140,6 +1155,7 @@ export class GameEngine implements EngineContext {
     this.activeTask = null;
     this.activeDialogue = null;
     this.player.revealedPanels.encounter = true;
+    this.player.flags.combatStatsUnlocked = true;
     const ok = this.combatSystem.enterArea(areaId, this);
     if (ok) this.events.emit("stateChanged", { reason: "combat" });
     return ok;
@@ -1240,6 +1256,7 @@ export class GameEngine implements EngineContext {
       currentSceneId: this.currentSceneId,
       activeDialogue: this.activeDialogue
         ? {
+          ...(this.activeDialogue.dialogueId ? { dialogueId: this.activeDialogue.dialogueId } : {}),
           speaker: this.activeDialogue.speaker,
           canEnd: this.activeDialogue.canEnd,
           lines: this.activeDialogue.lines.map((l) => ({ ...l })),
@@ -1256,6 +1273,7 @@ export class GameEngine implements EngineContext {
     this.activeTask = null;
     if (data.activeDialogue && Array.isArray(data.activeDialogue.lines)) {
       this.activeDialogue = {
+        ...(data.activeDialogue.dialogueId ? { dialogueId: data.activeDialogue.dialogueId } : {}),
         speaker: data.activeDialogue.speaker,
         canEnd: data.activeDialogue.canEnd,
         lines: data.activeDialogue.lines.map((l) => ({ ...l })),
@@ -1336,6 +1354,27 @@ export class GameEngine implements EngineContext {
 
     Object.assign(this.settings, createDefaultSettings(), data.settings);
     this.recalcStats();
+
+    // Re-hydrate interactive DialogueDef choices after player/inventory/quests are restored
+    // so refreshing mid-prompt (e.g. Mu's YES/NO defiance) never loses buttons or soft-locks.
+    if (this.activeDialogue?.dialogueId) {
+      const def = this.content.dialogues.get(this.activeDialogue.dialogueId);
+      if (def?.options && def.options.length > 0) {
+        const visibleOpts = def.options.filter((opt) => this.isDialogueOptionVisible(opt));
+        if (visibleOpts.length > 0) {
+          this.activeDialogue.choices = visibleOpts.map((opt) => ({
+            id: opt.id,
+            label: opt.label,
+            ...(opt.tone ? { tone: opt.tone } : {}),
+            action: () => {
+              if (opt.effects && !this.executeEffects(opt.effects)) return;
+              opt.action?.(this);
+            },
+          }));
+        }
+      }
+    }
+
     this.events.emit("stateChanged", { reason: "load" });
   }
 
@@ -1374,6 +1413,7 @@ export class GameEngine implements EngineContext {
     };
     this.player.unlockedSlots = defaultUnlockedSlots();
     this.player.flags.expUnlocked = true;
+    this.player.flags.combatStatsUnlocked = true;
     this.giveItem("stale_cracker", 3);
     this.moveToScene("bedroom");
     this.recalcStats();

@@ -30,7 +30,7 @@ export const SCENE_DEFS: SceneDef[] = [
         return ".. zzz...\nYou feel someone poking you..";
       }
       if (!ctx.evaluateRequirement(req.taskDone("ch0_talk_mu"))) {
-        return "The sect's Steward is giving orders to a new batch of servants, including you.\nLooks like Senior Servant Mu poked you awake: you can see her glaring at you from the side of your vision.";
+        return "The sect's Steward is giving orders to a new batch of servants.\nLooks like Senior Servant Mu poked you awake: you can see her glaring at you from the side of your vision.";
       }
       if (!ctx.evaluateRequirement(req.taskDone("ch0_follow_mu"))) {
         return "";
@@ -77,7 +77,6 @@ export const SCENE_DEFS: SceneDef[] = [
         action: (ctx) => {
           ctx.revealPanels({
             encounter: true,
-            player: true,
             inventory: true,
           });
         },
@@ -85,17 +84,23 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "ch0_sweep_1",
         label: "Sweep the courtyard",
-        durationSec: 5,
+        durationSec: 2,
         finite: true,
         showWhen: req.taskDone("ch0_follow_mu"),
         hideWhen: DEFIANCE_PENDING,
         require: [{ req: req.itemEquipped("broomstick"), display: "explicit" }],
-        effects: { log: { text: "You swept a stretch of the courtyard.", tone: "info" } },
+        effects: {
+          unlockSkills: [{ skillId: "cleaning", level: 1 }],
+          log: { text: "You swept a stretch of the courtyard.", tone: "info" },
+        },
+        action: (ctx) => {
+          ctx.revealPanels({ log: true });
+        },
       },
       {
         id: "ch0_sweep_2",
         label: "Sweep the courtyard..",
-        durationSec: 7,
+        durationSec: 3,
         finite: true,
         showWhen: req.taskDone("ch0_sweep_1"),
         hideWhen: DEFIANCE_PENDING,
@@ -105,7 +110,7 @@ export const SCENE_DEFS: SceneDef[] = [
       {
         id: "ch0_sweep_3",
         label: "Sweep the courtyard....",
-        durationSec: 10,
+        durationSec: 4.5,
         finite: true,
         showWhen: req.taskDone("ch0_sweep_2"),
         hideWhen: DEFIANCE_PENDING,
@@ -123,9 +128,6 @@ export const SCENE_DEFS: SceneDef[] = [
           moveToScene: { sceneId: "servant_quarters", keepDialogue: true },
           openDialogue: "mu_quarters",
           startQuest: { questId: "tidy_courtyard", initialProgress: { sweep_courtyard: 3 } },
-        },
-        action: (ctx) => {
-          ctx.revealPanels({ log: true });
         },
       },
       {
@@ -192,7 +194,7 @@ export const SCENE_DEFS: SceneDef[] = [
         hideWhen: DEFIANCE_PENDING,
         action: (ctx) => {
           ctx.heal(4);
-          ctx.restoreEnergy(15);
+          ctx.restoreEnergy(8);
         },
       },
       {
@@ -218,8 +220,20 @@ export const SCENE_DEFS: SceneDef[] = [
     areaName: "Sect Outskirts",
     locationName: "Servant Labor Hall",
     isIndoors: true,
-    description:
-      "Notice boards, broom racks, and a worn ledger desk line the hall where servants receive their duties.",
+    description: (ctx) => {
+      const base =
+        "Notice boards, broom racks, and a worn ledger desk line the hall where servants receive their duties.";
+      if (ctx.getFlag("ch0_hall_first_visit_notice", false)) {
+        return `${base}\nA drunk Old Man seems to be sleeping at the hall entrance.`;
+      }
+      return base;
+    },
+    onEnter: (ctx) => {
+      if (!ctx.getFlag("ch0_hall_entered", false)) {
+        ctx.setFlag("ch0_hall_entered", true);
+        ctx.setFlag("ch0_hall_first_visit_notice", true);
+      }
+    },
     choices: [
       {
         id: "ch0_hall_talk_mu",
@@ -231,7 +245,11 @@ export const SCENE_DEFS: SceneDef[] = [
       },
       {
         id: "ch0_hall_talk_old_bai",
-        label: "Talk to Old Bai",
+        label: (ctx) =>
+          ctx.evaluateRequirement(req.dialogueSeen("mu_about_old_bai"))
+            ? "Talk to Old Bai"
+            : "Talk to Drunk Old Man",
+        graphLabel: "Talk to Old Bai",
         tone: "dialogue",
         effects: { openDialogue: "old_bai" },
       },

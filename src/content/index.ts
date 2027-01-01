@@ -88,13 +88,29 @@ export function createGameContent(): ContentPack {
       },
     ],
     setup: (ctx, events) => {
-      // Clear the one-time "Courtyard swept!" notice once the player leaves the Courtyard.
+      // Reveal upper-left Stats & Equipment panel when the player equips their first item
+      // (e.g. Borrowed Broomstick), trimming pre-equip prologue logs so when the Message Log
+      // later fades in it starts cleanly from "Equipped Borrowed Broomstick." onwards.
+      events.on("itemEquipped", () => {
+        if (!ctx.player.revealedPanels.player) {
+          ctx.clearLogs(1);
+          ctx.revealPanels({ player: true });
+        }
+      });
+
+      // Clear one-time arrival/milestone notices once the player leaves those scenes.
       events.on("sceneEntered", ({ fromSceneId }) => {
         if (
           fromSceneId === "stewards_courtyard" &&
           ctx.getFlag("ch0_courtyard_swept_notice", false)
         ) {
           ctx.setFlag("ch0_courtyard_swept_notice", false);
+        }
+        if (
+          fromSceneId === "servant_labor_hall" &&
+          ctx.getFlag("ch0_hall_first_visit_notice", false)
+        ) {
+          ctx.setFlag("ch0_hall_first_visit_notice", false);
         }
       });
 

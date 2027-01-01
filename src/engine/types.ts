@@ -196,6 +196,8 @@ export interface EffectBlock {
   closeDialogue?: boolean;
   attemptTrial?: string;
   unlockAction?: string;
+  /** Unlocks one or more skills directly at a fixed minimum level (default Lv.1, e.g. reading a skill book). */
+  unlockSkills?: Array<{ skillId: string; level?: number }>;
   log?: { text: string; tone?: LogTone };
   /** Optional combat/progression annotation for the dev state-graph visualizer. */
   difficultyNote?: string;
@@ -225,7 +227,9 @@ export interface DialogueChoiceDef {
  */
 export interface DialogueDef {
   id: string;
-  speaker: string;
+  speaker: string | ((ctx: EngineContext) => string);
+  /** Optional static speaker label for the dev state-graph visualizer when `speaker` is dynamic. */
+  graphSpeaker?: string;
   /** Cosmetic NPC dialogue can be filtered out in the dev state-graph visualizer. */
   cosmetic?: boolean;
   /** Whether the player can dismiss with END (default true). */
@@ -898,6 +902,7 @@ export interface EngineContext {
   readonly effects: readonly ActiveEffect[];
   readonly activeActionId: string | null;
   log(text: string, tone?: LogTone, isCombat?: boolean): void;
+  clearLogs(keepLast?: number): void;
   random(): number;
   openDialogue(
     speaker: string,
@@ -934,6 +939,7 @@ export interface EngineContext {
   getSkill(skillId: string): SkillState | undefined;
   getSkillLevel(skillId: string): number;
   giveSkillXp(skillId: string, amount: number, applyMultiplier?: boolean): void;
+  unlockSkill(skillId: string, minLevel?: number): boolean;
   giveExp(amount: number, raw?: boolean): void;
   giveWealth(amount: number): void;
   spendWealth(amount: number): boolean;

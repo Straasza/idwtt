@@ -30,6 +30,7 @@
 
   --font-main: "Kosugi", "MS Gothic", "MS PGothic", sans-serif;
   --page-bg: #4d5d66;
+  --top-row-h: clamp(306px, 44dvh, 324px);
 }
 
 * {
@@ -55,7 +56,7 @@ body {
   cursor: default;
 }
 
-/* --- Desktop-First CSS Grid Shell (Viewport-Fit on Desktop, Stack < 980px) --- */
+/* --- Desktop-First 3-Column Shell (Independent Column Splits, Stack < 980px) --- */
 
 .app-shell {
   display: grid;
@@ -68,22 +69,41 @@ body {
   margin: 0;
 }
 
-/* Classic Proto23 5-panel grid */
+/* Classic Proto23 3-column shell: Col 1 (Player/Inv), Col 2 (Combat/World), Col 3 (Log) */
 .app-shell.layout-classic {
   grid-template-columns: 390px 530px 340px;
-  grid-template-rows: minmax(296px, 322px) minmax(0, 1fr);
-  grid-template-areas:
-    "player    combat log"
-    "inventory center log";
 }
 
-/* Alternate preset: Stats top-right, Inventory bottom-left */
+/* Alternate preset: Col 1 (Combat/Inv), Col 2 (World), Col 3 (Player/Log) */
 .app-shell.layout-stats-right {
   grid-template-columns: 340px 530px 390px;
-  grid-template-rows: minmax(296px, 322px) minmax(0, 1fr);
-  grid-template-areas:
-    "combat    center player"
-    "inventory center log";
+}
+
+.app-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.panel-player {
+  flex: 0 0 auto;
+}
+
+.panel-player.is-expanded {
+  flex: 0 0 var(--top-row-h);
+}
+
+.panel-combat {
+  flex: 0 0 var(--top-row-h);
+}
+
+.panel-inventory,
+.panel-center,
+.panel-log {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 @media (max-width: 1295px) {
@@ -100,32 +120,19 @@ body {
     height: auto;
     max-height: none;
     min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
   }
-  .app-shell.layout-classic,
-  .app-shell.layout-stats-right {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto;
-    grid-template-areas:
-      "player"
-      "combat"
-      "center"
-      "inventory"
-      "log";
+  .app-col {
+    display: contents;
   }
-  .panel-log {
-    height: 280px;
-  }
-  .panel-inventory,
-  .panel-center {
-    min-height: 320px;
-  }
+  .panel-player,
+  .panel-player.is-expanded { order: 1; flex: none; }
+  .panel-combat { order: 2; flex: none; min-height: 180px; }
+  .panel-center { order: 3; flex: none; min-height: 320px; }
+  .panel-inventory { order: 4; flex: none; min-height: 260px; }
+  .panel-log { order: 5; flex: none; height: 280px; }
 }
-
-.panel-player { grid-area: player; }
-.panel-combat { grid-area: combat; }
-.panel-inventory { grid-area: inventory; }
-.panel-center { grid-area: center; }
-.panel-log { grid-area: log; }
 
 .panel {
   background: var(--parchment);
@@ -321,27 +328,51 @@ body {
 .equip-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  background: var(--parchment-aged);
+  align-content: start;
+  background: var(--parchment);
+  border-bottom: 2px solid var(--walnut);
+}
+
+.panel-player.is-expanded .equip-grid {
   flex: 1;
-  overflow-y: auto;
+  min-height: 0;
+  align-content: stretch;
+  grid-template-rows: repeat(5, 1fr);
 }
 
 .equip-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
   border-right: 1px solid var(--bronze);
   border-bottom: 1px solid var(--bronze);
-  padding: 2px 5px;
+  padding: 3px 5px;
   font-size: 0.84em;
   text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   background: var(--parchment);
   color: var(--ink);
   cursor: pointer;
 }
 
+.panel-player.is-expanded .equip-slot {
+  padding: 0 5px;
+}
+
+.equip-slot-text {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .equip-slot:nth-child(2n) {
   border-right: none;
+}
+
+.equip-slot:nth-last-child(-n+2) {
+  border-bottom: none;
 }
 
 .equip-slot.empty {
@@ -350,9 +381,11 @@ body {
 }
 
 .equip-slot.locked {
-  background: var(--ink-teal);
+  background: var(--parchment);
   color: var(--parchment-aged);
-  cursor: not-allowed;
+  border-right-color: var(--parchment-aged);
+  border-bottom-color: var(--parchment-aged);
+  cursor: default;
 }
 
 .equip-slot:not(.locked):hover {
@@ -366,8 +399,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: var(--parchment-aged);
-  border-top: 1px solid var(--walnut);
+  background: var(--parchment);
+  border-bottom: 1px solid var(--bronze);
   color: var(--ink);
 }
 
@@ -375,9 +408,8 @@ body {
   display: flex;
   gap: 4px;
   padding: 2px 5px;
-  min-height: 22px;
-  background: var(--parchment);
-  border-top: 1px solid var(--bronze);
+  min-height: 24px;
+  background: var(--parchment-aged);
   align-items: center;
   flex-wrap: wrap;
 }
@@ -387,7 +419,7 @@ body {
   padding: 0 4px;
   font-size: 0.78em;
   border: 1px solid var(--walnut);
-  background: var(--parchment-aged);
+  background: var(--parchment);
 }
 
 /* --- Combat & Dialogue Encounter Panel --- */

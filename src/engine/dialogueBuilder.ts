@@ -79,8 +79,8 @@ function isConditionalGreeting(
 
 function compileOptions(
   parentId: string,
-  speaker: string,
-  parentDefaults: { cosmetic?: boolean; canEnd?: boolean },
+  speaker: string | ((ctx: EngineContext) => string),
+  parentDefaults: { cosmetic?: boolean; canEnd?: boolean; graphSpeaker?: string },
   optionInputs: OptionInput[] | undefined,
   extraDefs: DialogueDef[],
 ): DialogueChoiceDef[] | undefined {
@@ -101,7 +101,7 @@ function compileOptions(
       const childOptions = compileOptions(
         childId,
         speaker,
-        { cosmetic: childCosmetic, canEnd: childCanEnd },
+        { cosmetic: childCosmetic, canEnd: childCanEnd, graphSpeaker: parentDefaults.graphSpeaker },
         replySpec.options,
         extraDefs,
       );
@@ -109,6 +109,7 @@ function compileOptions(
       const childDef: DialogueDef = {
         id: childId,
         speaker,
+        ...(parentDefaults.graphSpeaker ? { graphSpeaker: parentDefaults.graphSpeaker } : {}),
         canEnd: childCanEnd,
         appendIfSameSpeaker: replySpec.appendIfSameSpeaker ?? true,
         ...(childCosmetic ? { cosmetic: true } : {}),
@@ -141,8 +142,13 @@ function compileOptions(
  * into flat registered `DialogueDef[]` entries for the engine, verifier, and graph.
  */
 export function npc(
-  speaker: string,
-  defaults: { cosmetic?: boolean; canEnd?: boolean; appendIfSameSpeaker?: boolean } = {},
+  speaker: string | ((ctx: EngineContext) => string),
+  defaults: {
+    graphSpeaker?: string;
+    cosmetic?: boolean;
+    canEnd?: boolean;
+    appendIfSameSpeaker?: boolean;
+  } = {},
 ) {
   return {
     /** Single-beat dialogue (with optional branching options & inline replies). */
@@ -150,10 +156,17 @@ export function npc(
       const extra: DialogueDef[] = [];
       const cosmetic = opts.cosmetic ?? defaults.cosmetic;
       const canEnd = opts.canEnd ?? defaults.canEnd ?? true;
-      const options = compileOptions(id, speaker, { cosmetic, canEnd }, opts.options, extra);
+      const options = compileOptions(
+        id,
+        speaker,
+        { cosmetic, canEnd, graphSpeaker: defaults.graphSpeaker },
+        opts.options,
+        extra,
+      );
       const def: DialogueDef = {
         id,
         speaker,
+        ...(defaults.graphSpeaker ? { graphSpeaker: defaults.graphSpeaker } : {}),
         canEnd,
         ...(opts.appendIfSameSpeaker !== undefined
           ? { appendIfSameSpeaker: opts.appendIfSameSpeaker }
@@ -172,7 +185,13 @@ export function npc(
       const extra: DialogueDef[] = [];
       const cosmetic = cfg.cosmetic ?? defaults.cosmetic;
       const canEnd = cfg.canEnd ?? defaults.canEnd ?? true;
-      const options = compileOptions(id, speaker, { cosmetic, canEnd }, cfg.options, extra);
+      const options = compileOptions(
+        id,
+        speaker,
+        { cosmetic, canEnd, graphSpeaker: defaults.graphSpeaker },
+        cfg.options,
+        extra,
+      );
       const variants: DialogueVariant[] = cfg.greetings.map((g) => {
         if (isConditionalGreeting(g)) {
           return { when: g[0], lines: normalizeLines(g[1]) };
@@ -182,6 +201,7 @@ export function npc(
       const def: DialogueDef = {
         id,
         speaker,
+        ...(defaults.graphSpeaker ? { graphSpeaker: defaults.graphSpeaker } : {}),
         canEnd,
         appendIfSameSpeaker: cfg.appendIfSameSpeaker ?? defaults.appendIfSameSpeaker ?? false,
         ...(cosmetic ? { cosmetic: true } : {}),
@@ -200,10 +220,17 @@ export function npc(
       const extra: DialogueDef[] = [];
       const cosmetic = opts.cosmetic ?? defaults.cosmetic;
       const canEnd = opts.canEnd ?? defaults.canEnd ?? true;
-      const options = compileOptions(id, speaker, { cosmetic, canEnd }, opts.options, extra);
+      const options = compileOptions(
+        id,
+        speaker,
+        { cosmetic, canEnd, graphSpeaker: defaults.graphSpeaker },
+        opts.options,
+        extra,
+      );
       const def: DialogueDef = {
         id,
         speaker,
+        ...(defaults.graphSpeaker ? { graphSpeaker: defaults.graphSpeaker } : {}),
         canEnd,
         ...(opts.appendIfSameSpeaker !== undefined
           ? { appendIfSameSpeaker: opts.appendIfSameSpeaker }

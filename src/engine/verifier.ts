@@ -214,6 +214,11 @@ export function verifyContentPack(pack: ContentPack): VerificationIssue[] {
     if (effects.unlockAction && !pack.actions.has(effects.unlockAction)) {
       err(`${path}.unlockAction`, `Action "${effects.unlockAction}" does not exist.`);
     }
+    for (const sk of effects.unlockSkills ?? []) {
+      if (!pack.skills.has(sk.skillId)) {
+        err(`${path}.unlockSkills`, `Skill "${sk.skillId}" does not exist.`);
+      }
+    }
   };
 
   // Validate Scene choices (requirements + executable effects) and Scene shops

@@ -26,7 +26,12 @@ export class GameApp {
   private readonly playerEl: HTMLElement;
   private readonly combatEl: HTMLElement;
   private readonly inventoryEl: HTMLElement;
+  private readonly centerEl: HTMLElement;
   private readonly logEl: HTMLElement;
+  private readonly col1: HTMLElement;
+  private readonly col2: HTMLElement;
+  private readonly col3: HTMLElement;
+  private activeLayoutPreset = "";
   private readonly tooltip: TooltipController;
   private readonly playerPanel: PlayerPanel;
   private readonly combatPanel: CombatPanel;
@@ -46,14 +51,22 @@ export class GameApp {
     this.playerEl = requireElement("panel-player");
     this.combatEl = requireElement("panel-combat");
     this.inventoryEl = requireElement("panel-inventory");
+    this.centerEl = requireElement("panel-center");
     this.logEl = requireElement("panel-log");
+    this.col1 = document.createElement("div");
+    this.col2 = document.createElement("div");
+    this.col3 = document.createElement("div");
+    this.col1.className = "app-col";
+    this.col2.className = "app-col";
+    this.col3.className = "app-col";
+    this.appRoot.append(this.col1, this.col2, this.col3);
     this.tooltip = new TooltipController(requireElement("tooltip"));
 
     this.playerPanel = new PlayerPanel(this.playerEl, engine, this.tooltip);
     this.combatPanel = new CombatPanel(this.combatEl, engine, this.tooltip);
     this.inventoryPanel = new InventoryPanel(this.inventoryEl, engine, this.tooltip);
     this.centerPanel = new CenterPanel(
-      requireElement("panel-center"),
+      this.centerEl,
       engine,
       this.tooltip,
       () => this.applySettings(),
@@ -90,19 +103,34 @@ export class GameApp {
     );
     this.engine.events.on("log", () => this.logPanel.render());
 
-    globalThis.addEventListener("beforeunload", () => {
+    const flushAutosave = () => {
       if (this.engine.settings.autosave) {
         saveToLocalStorage(this.engine.exportSave());
       }
-    });
+    };
+    globalThis.addEventListener("beforeunload", flushAutosave);
+    globalThis.addEventListener("pagehide", flushAutosave);
 
     this.applySettings();
     this.renderAll();
   }
 
   private applySettings(): void {
+    const preset = this.engine.settings.layoutPreset;
     this.appRoot.classList.remove("layout-classic", "layout-stats-right");
-    this.appRoot.classList.add(`layout-${this.engine.settings.layoutPreset}`);
+    this.appRoot.classList.add(`layout-${preset}`);
+    if (preset !== this.activeLayoutPreset) {
+      this.activeLayoutPreset = preset;
+      if (preset === "stats-right") {
+        this.col1.append(this.combatEl, this.inventoryEl);
+        this.col2.append(this.centerEl);
+        this.col3.append(this.playerEl, this.logEl);
+      } else {
+        this.col1.append(this.playerEl, this.inventoryEl);
+        this.col2.append(this.combatEl, this.centerEl);
+        this.col3.append(this.logEl);
+      }
+    }
     const bgPreset =
       PAGE_BG_PRESETS.find((p) => p.id === this.engine.settings.pageBg) ?? PAGE_BG_PRESETS[0]!;
     document.documentElement.style.setProperty("--page-bg", bgPreset.hex);
@@ -196,7 +224,11 @@ export class GameApp {
     ch0Btn.className = "util-btn";
     ch0Btn.textContent = "Ch.0 Tutorial";
     ch0Btn.addEventListener("click", () => {
+      clearLocalStorageSave();
       this.engine.hardReset();
+      if (this.engine.settings.autosave) {
+        saveToLocalStorage(this.engine.exportSave());
+      }
       this.lastSavedLabel = "ch.0";
       this.renderAll();
     });
@@ -205,7 +237,11 @@ export class GameApp {
     ch1Btn.className = "util-btn";
     ch1Btn.textContent = "Ch.1 Sandbox";
     ch1Btn.addEventListener("click", () => {
+      clearLocalStorageSave();
       this.engine.enterChapter1Sandbox();
+      if (this.engine.settings.autosave) {
+        saveToLocalStorage(this.engine.exportSave());
+      }
       this.lastSavedLabel = "ch.1";
       this.renderAll();
     });

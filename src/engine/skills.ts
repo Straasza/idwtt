@@ -148,37 +148,83 @@ export class SkillSystem {
 
       if (!state.unlocked && state.level >= unlockThreshold) {
         state.unlocked = true;
-        ctx.log(`New Skill Unlocked: "${def.name}"`, "skill");
+        ctx.log(`${def.name} unlocked`, "skill");
         this.events.emit("skillUnlocked", { skillId: def.id });
       } else if (state.unlocked) {
         ctx.log(`Skill '${def.name}' Leveled Up: ${state.level}`, "skill");
       }
 
       this.events.emit("skillLeveledUp", { skillId: def.id, level: state.level });
-
-      // Trigger any newly reached milestones.
-      if (def.milestones) {
-        for (const milestone of def.milestones) {
-          if (state.level >= milestone.level && !state.claimedMilestones.includes(milestone.level)) {
-            state.claimedMilestones.push(milestone.level);
-            ctx.log(
-              `Skill Perk Unlocked (${def.name} Lv.${milestone.level}): ${milestone.description}`,
-              "perk",
-            );
-            if (milestone.grantTitleId) {
-              ctx.grantTitle(milestone.grantTitleId);
-            }
-            milestone.onUnlock?.(ctx);
-            this.events.emit("skillMilestoneUnlocked", {
-              skillId: def.id,
-              level: milestone.level,
-              description: milestone.description,
-            });
-          }
-        }
-      }
-
+      this.claimReachedMilestones(def, state, ctx);
       ctx.recalcStats();
+    }
+  }
+
+  /**
+   * Unlocks a skill directly at a fixed minimum level (default Lv.1 — e.g., reading a
+   * skill book or completing an introductory task), storing exact threshold `totalXp`
+   * so Save/Load recomputes identically.
+   */
+  unlockAtLevel(skillId: string, minLevel: number, ctx: EngineContext): boolean {
+    const def = this.skillRegistry.get(skillId);
+    const state = this.states.get(skillId);
+    if (!def || !state) return false;
+
+    const targetLevel = Math.max(1, Math.floor(minLevel));
+    if (state.unlocked && state.level >= targetLevel) return false;
+
+    let targetXp = 0;
+    for (let l = 0; l < targetLevel; l++) {
+      targetXp += this.xpRequired(def, l);
+    }
+
+    const prevLevel = state.level;
+    const wasUnlocked = state.unlocked;
+    if (state.totalXp < targetXp) {
+      state.totalXp = targetXp;
+      this.recomputeLevelFromTotalXp(def, state);
+    }
+    state.unlocked = true;
+
+    const levelsDelta = Math.max(0, state.level - prevLevel);
+    if (levelsDelta > 0) {
+      ctx.player.statsCounters.totalSkillLevels += levelsDelta;
+    }
+
+    if (!wasUnlocked) {
+      ctx.log(`${def.name} unlocked`, "skill");
+      this.events.emit("skillUnlocked", { skillId: def.id });
+    } else if (levelsDelta > 0) {
+      ctx.log(`Skill '${def.name}' Leveled Up: ${state.level}`, "skill");
+    }
+
+    if (levelsDelta > 0) {
+      this.events.emit("skillLeveledUp", { skillId: def.id, level: state.level });
+    }
+    this.claimReachedMilestones(def, state, ctx);
+    ctx.recalcStats();
+    return true;
+  }
+
+  private claimReachedMilestones(def: SkillDef, state: SkillState, ctx: EngineContext): void {
+    if (!def.milestones) return;
+    for (const milestone of def.milestones) {
+      if (state.level >= milestone.level && !state.claimedMilestones.includes(milestone.level)) {
+        state.claimedMilestones.push(milestone.level);
+        ctx.log(
+          `Skill Perk Unlocked (${def.name} Lv.${milestone.level}): ${milestone.description}`,
+          "perk",
+        );
+        if (milestone.grantTitleId) {
+          ctx.grantTitle(milestone.grantTitleId);
+        }
+        milestone.onUnlock?.(ctx);
+        this.events.emit("skillMilestoneUnlocked", {
+          skillId: def.id,
+          level: milestone.level,
+          description: milestone.description,
+        });
+      }
     }
   }
 

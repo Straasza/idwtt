@@ -71,7 +71,7 @@ export function createDefaultRules(overrides: Partial<EngineRules> = {}): Engine
       int: 1,
       spd: 1,
       hpMax: 40,
-      energyMax: 200,
+      energyMax: 50,
     },
     startingGrowthPotential: {
       hp: 1,

@@ -60,24 +60,35 @@ Deno.test("When enableClock is false, silent ticks advance skills without advanc
   content.rules.enableClock = false;
   const engine = new GameEngine(content, { seed: 42 });
   const startMin = engine.time.totalMinutes;
-  for (let i = 0; i < 55; i++) {
+  for (let i = 0; i < 185; i++) {
     engine.tick();
   }
   assert(engine.time.totalMinutes === startMin, "calendar should stay paused when enableClock is false");
   assert(engine.getSkillLevel("slacking") >= 1, "silent ticks should still advance skill progression");
 });
 
-Deno.test("Skill hooks fire on idleTick & itemUsed, unlocking skills and applying modifiers", () => {
+Deno.test("Skill hooks invisibly level Lv.0 skills until Lv.1 unlock and apply modifiers", () => {
   const engine = new GameEngine(createGameContent(), { seed: 123 });
   const baseEff = engine.player.derived.efficiency;
   assert(engine.getSkillLevel("slacking") === 0, "slacking starts at level 0");
-  assert(engine.getSkill("slacking")?.unlocked === true, "slacking is visible in skills tab from start");
+  assert(engine.getSkill("slacking")?.unlocked === false, "slacking stays hidden at Lv.0 until unlocked");
 
-  // Tick while idle to trigger Slacking hook (1 XP/tick -> lv1 at 51 XP)
-  for (let i = 0; i < 55; i++) {
+  // Steep passive curve: 180 idle ticks to unlock Slacking Lv.1 (prevents AFK log spam)
+  for (let i = 0; i < 100; i++) {
     engine.tick();
   }
-  assert(engine.getSkillLevel("slacking") >= 1, "slacking should reach level 1+ from idle ticks");
+  assert(engine.getSkillLevel("slacking") === 0, "still Lv.0 at 100 ticks");
+  assert(engine.getSkill("slacking")?.unlocked === false, "still hidden before Lv.1");
+
+  for (let i = 0; i < 85; i++) {
+    engine.tick();
+  }
+  assert(engine.getSkillLevel("slacking") === 1, "slacking unlocks at Lv.1 after 180 idle ticks");
+  assert(engine.getSkill("slacking")?.unlocked === true, "slacking shown in skills tab once Lv.1");
+  assert(
+    engine.logs.some((l) => l.text === "Slacking unlocked"),
+    "unlock prints '<skill> unlocked' to event log",
+  );
 
   // Restore full energy and verify efficiency bonus from Slacking exceeds 1.0
   engine.restoreEnergy(999);
@@ -99,6 +110,13 @@ Deno.test("Skill hooks fire on idleTick & itemUsed, unlocking skills and applyin
     engine.player.derived.energyMax > beforeEnergyMax,
     "snacking bonus should raise derived energyMax",
   );
+
+  // Fasting also uses steep passive curve (1 XP/tick at 0 energy -> 180 ticks for Lv.1)
+  engine.player.energy = 0;
+  for (let i = 0; i < 60; i++) engine.tick();
+  assert(engine.getSkillLevel("empty_stomach") === 0, "Fasting does not blow up after 1 minute at 0 energy");
+  for (let i = 0; i < 125; i++) engine.tick();
+  assert(engine.getSkillLevel("empty_stomach") === 1, "Fasting unlocks at Lv.1 after 180 ticks at 0 energy");
 });
 
 Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant's Room, Rest, and 3/10 quest", () => {
@@ -148,26 +166,29 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   const descStage2 = typeof scene.description === "function" ? scene.description(engine) : scene.description;
   expect(descStage2 === "", "bottom panel has no description text in stage 2");
 
-  // Beat 3: Follow Mu (2.0s) -> Mu dialogue persists & appends, stats+inv fade in, log stays hidden
+  // Beat 3: Follow Mu (2.0s) -> ONLY bottom-left Inventory fades in (1-by-1 panel reveal)
   expect(engine.triggerChoice("ch0_follow_mu"), "start Follow Mu");
   engine.tick();
   engine.tick();
-  expect(engine.player.revealedPanels.player, "stats revealed");
-  expect(engine.player.revealedPanels.inventory, "inventory revealed");
-  expect(!engine.player.revealedPanels.log, "message log remains hidden when broomstick is granted");
+  expect(!engine.player.revealedPanels.player, "stats stays hidden until broomstick is equipped");
+  expect(engine.player.revealedPanels.inventory, "inventory fades in when broomstick is granted");
+  expect(!engine.player.revealedPanels.log, "message log stays hidden until first sweep completes");
   expect(engine.hasItem("broomstick", 1), "received Borrowed Broomstick");
   expect(engine.activeDialogue?.canEnd === false, "still cannot END Mu dialogue during sweeping");
   expect(engine.activeDialogue?.lines.length === 3, "Mu broomstick line appended to persistent dialogue");
 
-  // Cannot sweep until broomstick is equipped
+  // Cannot sweep until broomstick is equipped; equipping reveals upper-left Stats panel
+  expect(engine.getSkill("cleaning")?.unlocked === false, "Cleaning starts hidden at Lv.0");
   expect(!engine.triggerChoice("ch0_sweep_1"), "sweep 1 disabled without broomstick equipped");
   const broom = engine.inventory.find((i) => i.itemId === "broomstick");
   assert(broom, "broomstick in inventory");
   expect(engine.equipItem(broom.uid), "equip broomstick");
+  expect(engine.player.revealedPanels.player, "upper-left stats panel fades in on equipping broomstick");
+  expect(!engine.player.revealedPanels.log, "message log still hidden until first sweep completes");
 
-  // Staged sweep 1 (5s): Slacking paused while sweeping; unequip auto-pauses
+  // Staged sweep 1 (2.0s): Slacking paused while sweeping; unequip auto-pauses
   const slackingBeforeSweep = engine.getSkill("slacking")?.totalXp ?? 0;
-  expect(engine.triggerChoice("ch0_sweep_1"), "start Sweep 1 (5s)");
+  expect(engine.triggerChoice("ch0_sweep_1"), "start Sweep 1 (2.0s)");
   engine.tick();
   expect(
     (engine.getSkill("slacking")?.totalXp ?? 0) === slackingBeforeSweep,
@@ -184,37 +205,51 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
     "slacking resumes gaining +1 XP when sweep is paused",
   );
 
-  // Re-equip and finish sweep 1 (4s left), sweep 2 (7s), sweep 3 (10s)
+  // Re-equip and finish sweep 1 (1s left -> reveals Message Log + unlocks Cleaning Lv.1!)
   expect(engine.equipItem(broom.uid), "re-equip broomstick");
   expect(engine.triggerChoice("ch0_sweep_1"), "resume sweep 1");
-  for (let i = 0; i < 4; i++) engine.tick();
+  engine.tick();
+  expect(engine.player.revealedPanels.log, "message log fades in on completing first sweep");
+  expect(
+    engine.logs[0]?.text === "Equipped Borrowed Broomstick.",
+    `log fade-in starts at "Equipped Borrowed Broomstick.", got "${engine.logs[0]?.text}"`,
+  );
+  expect(
+    !engine.logs.some((l) => l.text.includes("Steward Hu:")),
+    "pre-equip prologue dialogue trimmed from faded-in message log",
+  );
+  expect(engine.getSkillLevel("cleaning") === 1, "first sweep unlocks Cleaning directly at Lv.1");
+  expect(engine.getSkill("cleaning")?.unlocked === true, "Cleaning now visible in Skills tab");
+  expect(engine.logs.some((l) => l.text === "Cleaning unlocked"), "event log shows 'Cleaning unlocked'");
 
-  expect(engine.triggerChoice("ch0_sweep_2"), "start Sweep 2 (7s)");
-  for (let i = 0; i < 7; i++) engine.tick();
+  expect(engine.triggerChoice("ch0_sweep_2"), "start Sweep 2 (3.0s)");
+  for (let i = 0; i < 3; i++) engine.tick();
+  expect((engine.getSkill("cleaning")?.currentXp ?? 0) === 15, "Sweep 2 grants +15 Cleaning XP");
 
-  expect(engine.triggerChoice("ch0_sweep_3"), "start Sweep 3 (10s)");
-  for (let i = 0; i < 10; i++) engine.tick();
+  expect(engine.triggerChoice("ch0_sweep_3"), "start Sweep 3 (4.5s)");
+  for (let i = 0; i < 5; i++) engine.tick();
   expect(engine.activeDialogue?.lines.length === 4, "Mu appends 'Bored already?' line");
+  expect((engine.getSkill("cleaning")?.currentXp ?? 0) === 30, "Sweep 3 grants +15 Cleaning XP");
 
-  // Follow Mu to Servant's Room (2s) -> moves scene keeping Mu dialogue (now ENDable), reveals Message Log, starts 3/10 quest
+  // Follow Mu to Servant's Room (2s) -> moves scene keeping Mu dialogue (now ENDable), starts 3/10 quest
   expect(engine.triggerChoice("ch0_follow_mu_room"), "start Follow Mu to room");
   engine.tick();
   engine.tick();
   expect(engine.currentSceneId === "servant_quarters", "arrived in Servant's Room");
-  expect(engine.player.revealedPanels.log === true, "message log fades in upon arriving at Servant's Room");
   expect(engine.activeDialogue?.canEnd === true, "can END Mu dialogue once she takes her leave");
   expect(engine.activeDialogue?.lines.length === 5, "Mu room line appended across scene transition");
   const q = engine.getQuestState("tidy_courtyard");
   expect(q?.status === "active" && q.progress.sweep_courtyard === 3, "quest starts at 3/10");
 
   // Servant's Room: continuous Rest restores HP/energy per tick & toggles off cleanly; Rummage gives Quilted Blanket
+  expect(engine.player.derived.energyMax === 50, "starting energyMax is 50");
   engine.player.hp = 10;
-  engine.player.energy = 50;
+  engine.player.energy = 10;
   expect(engine.triggerChoice("ch0_rest"), "start continuous Rest");
   expect(engine.activeTask?.continuous === true, "Rest runs as a continuous task");
   engine.tick();
   expect(engine.player.hp > 14, "Rest rapidly restores HP");
-  expect(engine.player.energy > 60, "Rest rapidly restores Energy");
+  expect(engine.player.energy > 17, "Rest rapidly restores Energy");
   expect(engine.triggerChoice("ch0_rest"), "clicking active continuous Rest stops it");
   expect(engine.activeTask === null, "continuous Rest stopped cleanly");
   expect(engine.triggerChoice("ch0_rummage_bed"), "rummage under bed");
@@ -227,17 +262,53 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   expect(engine.triggerChoice("ch0_to_labor_hall"), "enter Servant Labor Hall");
   expect(engine.currentSceneId === "servant_labor_hall", "arrived at Servant Labor Hall");
   const hallScene = engine.sceneQuestSystem.getCurrentScene();
+  const hallDesc = () =>
+    typeof hallScene.description === "function" ? hallScene.description(engine) : hallScene.description;
+  expect(
+    hallDesc().includes("A drunk Old Man seems to be sleeping at the hall entrance."),
+    "first entry to Labor Hall shows extra drunk Old Man line",
+  );
   const muChoice = hallScene.choices.find((c) => c.id === "ch0_hall_talk_mu");
-  assert(muChoice, "Mu choice exists in Labor Hall");
+  const baiChoice = hallScene.choices.find((c) => c.id === "ch0_hall_talk_old_bai");
+  assert(muChoice && baiChoice, "Mu and Old Bai choices exist in Labor Hall");
   const muLabel = () => engine.getChoiceLabel(muChoice);
+  const baiLabel = () => engine.getChoiceLabel(baiChoice);
   expect(muLabel() === "[?] Talk to Mu", "Mu shows [?] while sweeping quest is pending");
+  expect(baiLabel() === "Talk to Drunk Old Man", "Old Bai initially labeled Drunk Old Man");
 
-  // Old Bai: drowsy filler without Plum Wine; gives hint when given 1x Plum Wine
-  expect(engine.triggerChoice("ch0_hall_talk_old_bai"), "talk to Old Bai without wine");
-  expect(engine.activeDialogue?.speaker === "Old Bai", "Old Bai speaking");
+  // Drunk Old Man before asking Mu: unnamed speaker + unnamed narration
+  expect(engine.triggerChoice("ch0_hall_talk_old_bai"), "talk to Drunk Old Man without wine");
+  expect(engine.activeDialogue?.speaker === "Drunk Old Man", "initially named Drunk Old Man");
+  expect(
+    engine.activeDialogue?.lines[0]?.text === "The drunk old man is hunched over, nodding off.",
+    "initial narration refers to 'The drunk old man'",
+  );
   expect(!engine.activeDialogue?.choices, "no Plum Wine option without wine");
+
+  // Ask Mu about the drunk old man (one-time) -> flips name & narration to Old Bai
+  expect(engine.triggerChoice("ch0_hall_talk_mu"), "talk to Mu to ask about drunk old man");
+  const askBaiOpt = engine.activeDialogue?.choices?.find((c) => c.id === "ask_about_old_bai");
+  assert(askBaiOpt, "Ask about the drunk old man option shown");
+  askBaiOpt.action(engine);
+  expect(
+    engine.activeDialogue?.lines.some((l) => l.text.includes("Oh, Old Bai?")),
+    "Mu identifies Old Bai",
+  );
+  expect(baiLabel() === "Talk to Old Bai", "choice button updates to Talk to Old Bai");
+  expect(engine.triggerChoice("ch0_hall_talk_mu"), "re-open Mu dialogue");
+  expect(
+    !engine.activeDialogue?.choices?.some((c) => c.id === "ask_about_old_bai"),
+    "Ask about the drunk old man option is one-time only",
+  );
+
+  // Old Bai now named Old Bai with updated narration; gives hint when given 1x Plum Wine
   engine.giveItem("plum_wine", 1);
   expect(engine.triggerChoice("ch0_hall_talk_old_bai"), "talk to Old Bai with Plum Wine");
+  expect(engine.activeDialogue?.speaker === "Old Bai", "speaker updated to Old Bai");
+  expect(
+    engine.activeDialogue?.lines[0]?.text === "Old Bai is hunched over, nodding off.",
+    "narration updated back to 'Old Bai is hunched over, nodding off.'",
+  );
   const giveWineOpt = engine.activeDialogue?.choices?.find((c) => c.id === "give_plum_wine");
   assert(giveWineOpt, "Give 1x Plum Wine option shown");
   giveWineOpt.action(engine);
@@ -264,8 +335,12 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   expect(engine.activeDialogue?.speaker === "Servant Chatter", "Gossip opens Servant Chatter dialogue");
   engine.cancelTask();
 
-  // Turn in to Mu in Labor Hall -> [✓] badge, awards 10c, starts fasting_pills_delivery, unlocks Mortal Market
+  // Turn in to Mu in Labor Hall -> first-visit notice cleared on re-entry; [✓] badge, awards 10c, starts fasting_pills_delivery, unlocks Mortal Market
   expect(engine.triggerChoice("ch0_to_labor_hall"), "head to Labor Hall to turn in");
+  expect(
+    !hallDesc().includes("A drunk Old Man seems to be sleeping at the hall entrance."),
+    "first-entry drunk Old Man line does not repeat on second Labor Hall visit",
+  );
   expect(muLabel() === "[✓] Talk to Mu", "Mu shows [✓] when sweeping quest is complete/ready");
   expect(engine.triggerChoice("ch0_hall_talk_mu"), "talk to Mu to turn in");
   expect(engine.activeDialogue?.canEnd === true, "can END Mu conversation in Labor Hall");
@@ -317,13 +392,13 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   expect(engine.getShopStockRemaining("apothecary_shop", "fasting_pill") === 9, "stock decremented to 9");
   expect(engine.hasItem("fasting_pill", 1), "Fasting Pill added to inventory");
 
-  // Consuming Fasting Pill restores +50 energy and applies -25% energyDrain buff for 300s
+  // Consuming Fasting Pill restores +50 energy (full 50/50 refill) and applies -25% energyDrain buff for 300s
   const baseDrain = engine.player.derived.energyDrainPerTick;
-  engine.player.energy = 20;
+  engine.player.energy = 0;
   const boughtPill = engine.inventory.find((i) => i.itemId === "fasting_pill");
   assert(boughtPill, "has bought fasting pill");
   expect(engine.useItem(boughtPill.uid), "use Fasting Pill");
-  expect(engine.player.energy === 70, "Fasting Pill restored +50 energy");
+  expect(engine.player.energy === engine.player.derived.energyMax, "Fasting Pill restores full +50 energy");
   expect(engine.hasEffect("fasting_pill_buff"), "Fasting buff applied");
   const buff = engine.effects.find((e) => e.effectId === "fasting_pill_buff");
   expect(buff?.remainingTicks === 300, "Fasting buff lasts 300s");
@@ -348,10 +423,12 @@ Deno.test("Chapter 0 prologue: persistent Mu dialogue, 3 staged sweeps, Servant'
   expect(engine.hasItem("fasting_pill", 5), "crate turn-in awards +5 Fasting Pills");
   expect(muLabel() === "Talk to Mu", "quest badge clears after all Mu quests completed");
 
-  // Save/load preserves shopPurchased & shopDailyPurchased remaining stock; new day restocks Plum Wine
+  // Save/load preserves shopPurchased & shopDailyPurchased remaining stock; Cleaning Lv.3 preserved
+  expect(engine.getSkillLevel("cleaning") === 3, "Cleaning reached Lv.3 over the 10 courtyard sweeps");
   const savedAfterShop = encodeSaveBase64(engine.exportSave());
   const restoredShop = new GameEngine(createGameContent(), { seed: 101 });
   restoredShop.loadSave(decodeSaveBase64(savedAfterShop));
+  expect(restoredShop.getSkillLevel("cleaning") === 3, "Cleaning Lv.3 preserved across save/load");
   expect(
     restoredShop.getShopStockRemaining("apothecary_shop", "fasting_pill") === 9,
     "remaining finite shop stock preserved across save/load",
@@ -396,6 +473,13 @@ Deno.test("Discarding broomstick triggers Mu defiance YES/NO and Sect Prison sof
   expect(engine.discardItem(broom1.uid), "discard first broomstick");
   expect(engine.activeDialogue?.speaker === "Senior Servant Mu", "Mu confronts player");
   expect(engine.activeDialogue?.choices?.length === 2, "YES / NO options shown");
+
+  // Save/load mid-defiance preserves dialogueId and re-hydrates YES / NO options cleanly
+  const midDefianceSave = encodeSaveBase64(engine.exportSave());
+  const restoredDefiance = new GameEngine(createGameContent(), { seed: 202 });
+  restoredDefiance.loadSave(decodeSaveBase64(midDefianceSave));
+  expect(restoredDefiance.activeDialogue?.dialogueId === "mu_defiance", "dialogueId persisted");
+  expect(restoredDefiance.activeDialogue?.choices?.length === 2, "YES / NO options re-hydrated after reload");
 
   // Choose NO -> given broomstick again
   const noOpt = engine.activeDialogue?.choices?.find((c) => c.label === "NO");
@@ -619,7 +703,7 @@ Deno.test("Deterministic Trials: cumulative mode unlocks all qualifying tiers an
 
   // Satisfy cracker (+20%) + slacking lv1 (+25%) => 75% (qualifies for 50% pass + 70% bundle, not 90% honors)
   engine.giveItem("stale_cracker", 1);
-  engine.giveSkillXp("slacking", 100, false);
+  engine.unlockSkill("slacking", 1);
   const ev2 = engine.evaluateTrial("outer_disciple_exam");
   assert(ev2, "trial evaluates at 75%");
   expect(ev2.scorePct === 75 && ev2.canAttempt, "can attempt at 75%");

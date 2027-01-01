@@ -328,9 +328,10 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
     const group = dialogueGroups.get(d.id) ?? "main";
     const sceneId = dialogueOriginScene.get(d.id);
     const cosmetic = Boolean(d.cosmetic);
+    const speakerLabel = d.graphSpeaker ?? (typeof d.speaker === "string" ? d.speaker : d.id);
     const details: string[] = [
       `Dialogue ID: ${d.id}`,
-      `Speaker: ${d.speaker}`,
+      `Speaker: ${speakerLabel}`,
       cosmetic ? "Type: Cosmetic / Optional" : "Type: Story / Consequential",
     ];
     if (d.variants && d.variants.length > 0) {
@@ -344,7 +345,7 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
       id: nodeIdFor("dialogue", d.id),
       kind: "dialogue",
       rawId: d.id,
-      label: `${d.speaker}: ${d.id}`,
+      label: `${speakerLabel}: ${d.id}`,
       subtitle: cosmetic ? "Cosmetic Dialogue" : "Story Dialogue",
       group,
       ...(sceneId ? { sceneId } : {}),
@@ -644,6 +645,14 @@ export function buildStateGraph(pack: ContentPack): StateGraph {
       addEdge(sourceNid, itemNid, "produces", {
         label: `${prefix}grants`,
         monotonic: false,
+        dashed: false,
+      });
+    }
+    for (const sk of effects.unlockSkills ?? []) {
+      const skNid = ensureConditionOrItemNode("skill", sk.skillId, ctx.group);
+      addEdge(sourceNid, skNid, "produces", {
+        label: `${prefix}unlocks Lv.${sk.level ?? 1}`,
+        monotonic: true,
         dashed: false,
       });
     }

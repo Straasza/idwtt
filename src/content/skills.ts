@@ -1,18 +1,65 @@
 import type { SkillDef } from "../engine/types.ts";
 
 /**
- * Sandbox vertical slice skills for "I Don't Want to Train!".
+ * Steep exponential XP curve for passive/AFK skills (Slacking, Fasting) so overnight
+ * or multi-hour idling never floods the event log or shoots straight to Lv.10:
+ *   Lv.1 = 3.0m | Lv.2 = 10.5m | Lv.3 = 29m | Lv.4 = 1.3h | Lv.5 = 3.2h | Lv.6 = 8.1h | Lv.10 = ~13d (at 1x)
+ */
+const PASSIVE_SKILL_XP_CURVE = (level: number): number => Math.round(180 * 2.5 ** Math.max(0, level));
+
+/**
+ * Declarative skill definitions.
  *
- * Notice how every skill hooks into engine events declaratively —
- * adding, removing, or redesigning skills never touches `src/engine/`.
+ * Two unlock pathways:
+ * 1. Direct unlock at a fixed level via `unlockSkill(id, 1)` / `effects.unlockSkills`
+ *    (e.g., first sweep unlocking Cleaning, or reading a martial manual).
+ * 2. Invisible Lv.0 progression via event hooks: hidden from the Skills tab until reaching Lv.1,
+ *    at which point `<Skill> unlocked` prints to the event log.
  */
 export const SKILL_DEFS: SkillDef[] = [
+  {
+    id: "cleaning",
+    name: "Cleaning",
+    category: "Chores",
+    description:
+      "Steady broomwork and upkeep around the sect grounds. Builds light footwork and stamina discipline.",
+    effectSummary: (lvl) =>
+      `AGL +${(lvl * 1.5).toFixed(1)}%, Energy efficiency +${(lvl * 0.5).toFixed(1)}%`,
+    getModifiers: (lvl) => [
+      { target: "agl", addPct: lvl * 0.015 },
+      { target: "energyEfficiencyBonus", flat: lvl * 0.005 },
+    ],
+    milestones: [
+      {
+        level: 3,
+        description: "SPD +0.3",
+        modifiers: [{ target: "spd", flat: 0.3 }],
+      },
+    ],
+    hooks: [
+      {
+        event: "taskCompleted",
+        xp: (payload) => {
+          const ev = payload as { choiceId: string };
+          // ch0_sweep_1 directly unlocks Cleaning at Lv.1; subsequent sweeps train it further.
+          if (
+            ev.choiceId === "ch0_sweep_2" ||
+            ev.choiceId === "ch0_sweep_3" ||
+            ev.choiceId === "ch0_sweep_infinite"
+          ) {
+            return 15;
+          }
+          return 0;
+        },
+      },
+    ],
+  },
   {
     id: "slacking",
     name: "Slacking",
     category: "Lifestyle",
-    description: "Gained passively whenever you avoid combat and linger peacefully.",
-    unlockAtLevel: 0,
+    description: "Gained passively whenever you avoid tasks and linger peacefully.",
+    xpForNextLevel: PASSIVE_SKILL_XP_CURVE,
     effectSummary: (lvl) =>
       `Energy efficiency +${(lvl * 1.5).toFixed(1)}%, Energy drain -${Math.min(40, lvl * 2)}%`,
     getModifiers: (lvl) => [
@@ -43,7 +90,7 @@ export const SKILL_DEFS: SkillDef[] = [
     id: "reluctant_brawling",
     name: "Brawling",
     category: "Combat",
-    description: "Gained whenever you swing at an enemy just to get the fight over with.",
+    description: "Gained whenever you trade blows in combat.",
     effectSummary: (lvl) => `STR +${(lvl * 3).toFixed(0)}%, Unarmed power +${(lvl * 0.5).toFixed(1)}`,
     getModifiers: (lvl) => [
       { target: "str", addPct: lvl * 0.03 },
@@ -77,7 +124,7 @@ export const SKILL_DEFS: SkillDef[] = [
     id: "ducking_chores",
     name: "Evasion",
     category: "Combat",
-    description: "Years of dodging lectures translate surprisingly well to dodging punches.",
+    description: "Quick reflexes honed by slipping past danger.",
     effectSummary: (lvl) => `AGL +${(lvl * 2).toFixed(0)}%, Extra dodge +${(lvl * 0.8).toFixed(1)}%`,
     getModifiers: (lvl) => [
       { target: "agl", addPct: lvl * 0.02 },
@@ -105,9 +152,9 @@ export const SKILL_DEFS: SkillDef[] = [
     name: "Snacking",
     category: "Lifestyle",
     description: "Gained every time you eat consumables. Fuels bigger reserves.",
-    effectSummary: (lvl) => `Max Energy +${lvl * 15}, Max HP +${lvl * 4}`,
+    effectSummary: (lvl) => `Max Energy +${lvl * 5}, Max HP +${lvl * 4}`,
     getModifiers: (lvl) => [
-      { target: "energyMax", flat: lvl * 15 },
+      { target: "energyMax", flat: lvl * 5 },
       { target: "hpMax", flat: lvl * 4 },
     ],
     milestones: [
@@ -132,12 +179,13 @@ export const SKILL_DEFS: SkillDef[] = [
     name: "Fasting",
     category: "Survival",
     description: "Gained when operating at 0 energy. Softens the low-energy efficiency penalty.",
+    xpForNextLevel: PASSIVE_SKILL_XP_CURVE,
     effectSummary: (lvl) => `Minimum energy efficiency floor +${Math.min(60, lvl * 3)}%`,
     getModifiers: (lvl) => [{ target: "energyFloorBonus", flat: Math.min(0.6, lvl * 0.03) }],
     hooks: [
       {
         event: "energyEmptyTick",
-        xp: () => 4,
+        xp: () => 1,
       },
     ],
   },

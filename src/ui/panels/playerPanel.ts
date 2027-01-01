@@ -20,6 +20,16 @@ export class PlayerPanel {
     private readonly tooltip: TooltipController,
   ) {}
 
+  private isExpanded(): boolean {
+    const p = this.engine.player;
+    return (
+      this.engine.getFlag("combatStatsUnlocked", false) ||
+      this.engine.getFlag("expUnlocked", false) ||
+      this.engine.combat.active ||
+      p.statsCounters.kills > 0
+    );
+  }
+
   private computeStructKey(): string {
     const p = this.engine.player;
     const d = p.derived;
@@ -29,6 +39,7 @@ export class PlayerPanel {
     const effSig = this.engine.effects.map((e) => `${e.effectId}:${e.remainingTicks}`).join(",");
     const enemyId = this.engine.combat.enemy?.defId ?? "";
     const expUnlocked = this.engine.getFlag("expUnlocked", false);
+    const expanded = this.isExpanded();
     return [
       p.name,
       p.level,
@@ -44,6 +55,7 @@ export class PlayerPanel {
       effSig,
       enemyId,
       expUnlocked,
+      expanded,
       this.engine.content.rules.enableBoredom,
     ].join("|");
   }
@@ -183,15 +195,20 @@ export class PlayerPanel {
     meterStack.append(expBar);
     this.root.appendChild(meterStack);
 
-    // Power rank
-    const rankRow = document.createElement("div");
-    rankRow.className = "rank-row";
-    rankRow.textContent = `rank: ${formatInt(d.powerRank)}`;
-    this.tooltip.attach(rankRow, () => ({
-      title: "Power Rank",
-      body: "Your power position in this realm. Lower is stronger.",
-    }));
-    this.root.appendChild(rankRow);
+    const expanded = this.isExpanded();
+    this.root.classList.toggle("is-expanded", expanded);
+
+    // Power rank (unlocks together with crit/luck as one clean height snap)
+    if (expanded) {
+      const rankRow = document.createElement("div");
+      rankRow.className = "rank-row";
+      rankRow.textContent = `rank: ${formatInt(d.powerRank)}`;
+      this.tooltip.attach(rankRow, () => ({
+        title: "Power Rank",
+        body: "Your power position in this realm. Lower is stronger.",
+      }));
+      this.root.appendChild(rankRow);
+    }
 
     // STR / AGL / INT / SPD
     const stats = document.createElement("div");
@@ -211,19 +228,35 @@ export class PlayerPanel {
     }
     this.root.appendChild(stats);
 
-    // 10 equipment slots
+    // Equipment slots (2x5 grid: unlocked slots are crisp; locked slots render as faint parchment outlines)
     const eqGrid = document.createElement("div");
     eqGrid.className = "equip-grid";
     for (const slot of ALL_EQUIP_SLOTS) {
       const unlocked = p.unlockedSlots[slot];
-      const equipped = this.engine.inventorySystem.getEquipped(p, slot);
       const cell = document.createElement("div");
-      cell.className = `equip-slot ${!unlocked ? "locked" : equipped ? "" : "empty"}`;
 
       if (!unlocked) {
-        cell.textContent = "∥LOCKED∥";
-      } else if (equipped) {
-        cell.textContent = equipped.def.name;
+        cell.className = "equip-slot locked";
+        const span = document.createElement("span");
+        span.className = "equip-slot-text";
+        span.textContent = "---";
+        cell.appendChild(span);
+        this.tooltip.attach(cell, () => ({
+          title: "Locked Slot",
+          body: "More equipment slots will unlock later.",
+        }));
+        eqGrid.appendChild(cell);
+        continue;
+      }
+
+      const equipped = this.engine.inventorySystem.getEquipped(p, slot);
+      cell.className = `equip-slot ${equipped ? "" : "empty"}`;
+      const span = document.createElement("span");
+      span.className = "equip-slot-text";
+
+      if (equipped) {
+        span.textContent = equipped.def.name;
+        cell.appendChild(span);
         cell.addEventListener("click", () => this.engine.unequipSlot(slot));
         this.tooltip.attach(cell, () => {
           const dur =
@@ -237,38 +270,48 @@ export class PlayerPanel {
           };
         });
       } else {
-        cell.textContent = SLOT_LABELS[slot];
+        span.textContent = SLOT_LABELS[slot];
+        cell.appendChild(span);
       }
       eqGrid.appendChild(cell);
     }
     this.root.appendChild(eqGrid);
 
-    // Hit / Dodge / Crit strip
-    const hits = this.engine.combatSystem.getHitChances(p, this.engine.combat.enemy);
-    const subFooter = document.createElement("div");
-    subFooter.className = "sub-footer";
-    subFooter.innerHTML = this.engine.combat.enemy
-      ? `<span>hit: ${Math.round(hits.playerHit)}% / dodge: ${Math.round(100 - hits.enemyHit)}%</span>` +
-        `<span>crit: ${(d.critChance * 100).toFixed(1)}%</span>`
-      : `<span>crit: ${(d.critChance * 100).toFixed(1)}%</span><span>luck: ${formatStat(d.luck)}</span>`;
-    this.root.appendChild(subFooter);
+    // Hit / Dodge / Crit / Luck strip (unlocks together with rank as one clean height snap)
+    if (expanded) {
+      const hits = this.engine.combatSystem.getHitChances(p, this.engine.combat.enemy);
+      const subFooter = document.createElement("div");
+      subFooter.className = "sub-footer";
+      subFooter.innerHTML = this.engine.combat.enemy
+        ? `<span>hit: ${Math.round(hits.playerHit)}% / dodge: ${Math.round(100 - hits.enemyHit)}%</span>` +
+          `<span>crit: ${(d.critChance * 100).toFixed(1)}%</span>`
+        : `<span>crit: ${(d.critChance * 100).toFixed(1)}%</span><span>luck: ${formatStat(d.luck)}</span>`;
+      this.root.appendChild(subFooter);
+    }
 
-    // Active status effects strip (blank when empty)
+    // Active status effects tray (always reserved so transient buffs never jitter panel height)
     const effBar = document.createElement("div");
     effBar.className = "effect-bar";
-    for (const eff of this.engine.effects) {
-      const def = this.engine.content.effects.get(eff.effectId);
-      if (!def) continue;
-      const tag = document.createElement("span");
-      tag.className = "effect-tag";
-      tag.style.color = def.color;
-      tag.textContent = `${def.badge} ${eff.remainingTicks}t`;
-      this.tooltip.attach(tag, () => ({
-        title: def.name,
-        body: def.description,
-        footer: `Remaining: ${eff.remainingTicks} ticks`,
+    if (this.engine.effects.length === 0) {
+      this.tooltip.attach(effBar, () => ({
+        title: "Active Effects",
+        body: "Temporary buffs and status effects appear here.",
       }));
-      effBar.appendChild(tag);
+    } else {
+      for (const eff of this.engine.effects) {
+        const def = this.engine.content.effects.get(eff.effectId);
+        if (!def) continue;
+        const tag = document.createElement("span");
+        tag.className = "effect-tag";
+        tag.style.color = def.color;
+        tag.textContent = `${def.badge} ${eff.remainingTicks}t`;
+        this.tooltip.attach(tag, () => ({
+          title: def.name,
+          body: def.description,
+          footer: `Remaining: ${eff.remainingTicks} ticks`,
+        }));
+        effBar.appendChild(tag);
+      }
     }
     this.root.appendChild(effBar);
   }

@@ -1,6 +1,11 @@
 import type { GameEngine } from "../../engine/engine.ts";
 import { LUNAR_PHASES } from "../../engine/rules.ts";
-import { decodeSaveBase64, encodeSaveBase64, saveToLocalStorage } from "../../engine/save.ts";
+import {
+  clearLocalStorageSave,
+  decodeSaveBase64,
+  encodeSaveBase64,
+  saveToLocalStorage,
+} from "../../engine/save.ts";
 import { formatCalendarTime, formatWeekday } from "../../engine/time.ts";
 import type { PageBgPreset, WeekdayFormat } from "../../engine/types.ts";
 import { escapeHtml, formatInt, PAGE_BG_PRESETS } from "../format.ts";
@@ -660,12 +665,20 @@ export class CenterPanel {
     const chapBtns = document.createElement("div");
     chapBtns.className = "utility-group";
     const ch0Btn = this.makeBtn("Ch.0 Tutorial", () => {
+      clearLocalStorageSave();
       this.engine.hardReset();
+      if (this.engine.settings.autosave) {
+        saveToLocalStorage(this.engine.exportSave());
+      }
       this.activeTab = "scene";
       this.onSettingsUpdated();
     });
     const ch1Btn = this.makeBtn("Ch.1 Sandbox", () => {
+      clearLocalStorageSave();
       this.engine.enterChapter1Sandbox();
+      if (this.engine.settings.autosave) {
+        saveToLocalStorage(this.engine.exportSave());
+      }
       this.activeTab = "scene";
       this.onSettingsUpdated();
     });
