@@ -1515,6 +1515,99 @@ body {
   cursor: pointer;
 }
 
+/* --- Private DEV Testing Toolbar & Collapsible Drawer (build:dev only) --- */
+
+.dev-bar-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  height: 20px;
+  background: var(--ink-teal);
+  border: 1px solid var(--gold);
+}
+
+.dev-badge {
+  background: var(--cinnabar);
+  color: var(--gold-pale);
+  padding: 0 4px;
+  height: 16px;
+  line-height: 16px;
+  font-size: 0.9em;
+  border: 1px solid var(--gold);
+}
+
+.dev-btn {
+  appearance: none;
+  border: 1px solid var(--jade-deep);
+  background: var(--ink);
+  color: var(--parchment);
+  font: inherit;
+  padding: 0 5px;
+  height: 16px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.dev-btn:hover,
+.dev-btn.active {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: var(--gold-pale);
+}
+
+.dev-drawer {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  min-width: 340px;
+  max-width: min(520px, calc(100vw - 16px));
+  background: var(--ink-teal);
+  color: var(--parchment);
+  border: 2px solid var(--gold);
+  outline: 2px solid var(--ink);
+  box-shadow: 6px 6px 0 var(--ink);
+  font-size: 0.82em;
+  z-index: 4100;
+}
+
+.dev-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 6px;
+  background: var(--cinnabar);
+  color: var(--gold-pale);
+  border-bottom: 2px solid var(--gold);
+}
+
+.dev-drawer-body {
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dev-group-title {
+  color: var(--gold-pale);
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--jade-deep);
+  padding-bottom: 1px;
+}
+
+.dev-group-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dev-drawer .dev-btn {
+  height: 20px;
+  line-height: 18px;
+  padding: 0 7px;
+}
+
 /* --- Floating Tooltip (Ink Box + Hard Zero-Blur Offset Shadow) --- */
 
 .tooltip {

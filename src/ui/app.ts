@@ -4,6 +4,7 @@ import {
   loadFromLocalStorage,
   saveToLocalStorage,
 } from "../engine/save.ts";
+import type { DevAppHost } from "./devBar.ts";
 import { PAGE_BG_PRESETS } from "./format.ts";
 import { CenterPanel } from "./panels/centerPanel.ts";
 import { CombatPanel } from "./panels/combatPanel.ts";
@@ -15,6 +16,11 @@ import { TooltipController } from "./tooltip.ts";
 
 const APP_VERSION = "v0.1";
 const STEP_MS = 100;
+
+export interface GameAppOptions {
+  /** Optional private dev/testing toolbar mounted only by `src/main.dev.ts`. */
+  mountDevBar?: (slot: HTMLElement, host: DevAppHost) => () => void;
+}
 
 /**
  * Wires the headless GameEngine to the 5 DOM panels, pinned bottom utility strip,
@@ -44,8 +50,10 @@ export class GameApp {
   private onlyTaskDirty = false;
   private lastSavedLabel = "not saved";
   private lastUtilityKey = "";
+  private readonly devSlot: HTMLElement | null = null;
+  private readonly updateDevBar: (() => void) | null = null;
 
-  constructor(private readonly engine: GameEngine) {
+  constructor(private readonly engine: GameEngine, options: GameAppOptions = {}) {
     this.appRoot = requireElement("app");
     this.utilityBar = requireElement("utility-bar");
     this.playerEl = requireElement("panel-player");
@@ -72,6 +80,21 @@ export class GameApp {
       () => this.applySettings(),
     );
     this.logPanel = new LogPanel(this.logEl, engine);
+
+    if (options.mountDevBar) {
+      this.devSlot = document.createElement("div");
+      this.devSlot.className = "utility-group";
+      this.updateDevBar = options.mountDevBar(this.devSlot, {
+        engine: this.engine,
+        refresh: () => this.renderAll(),
+        setStatus: (label) => {
+          this.lastSavedLabel = label;
+          this.renderUtilityBar();
+        },
+        getSnapPreview: () => this.playerPanel.getSnapPreview(),
+        setSnapPreview: (mode) => this.playerPanel.setSnapPreview(mode),
+      });
+    }
 
     this.ticker = new BackgroundTicker(() => {
       this.engine.step(STEP_MS * this.engine.settings.ticksPerSecond);
@@ -173,6 +196,7 @@ export class GameApp {
     this.centerPanel.render();
     this.logPanel.render();
     this.renderUtilityBar();
+    this.updateDevBar?.();
   }
 
   private renderUtilityBar(): void {
@@ -216,38 +240,6 @@ export class GameApp {
 
     left.append(saveBtn, loadBtn, status);
 
-    // Quick Chapter 0 (Tutorial) / Chapter 1 (Sandbox) dev switcher
-    const center = document.createElement("div");
-    center.className = "utility-group";
-
-    const ch0Btn = document.createElement("button");
-    ch0Btn.className = "util-btn";
-    ch0Btn.textContent = "Ch.0 Tutorial";
-    ch0Btn.addEventListener("click", () => {
-      clearLocalStorageSave();
-      this.engine.hardReset();
-      if (this.engine.settings.autosave) {
-        saveToLocalStorage(this.engine.exportSave());
-      }
-      this.lastSavedLabel = "ch.0";
-      this.renderAll();
-    });
-
-    const ch1Btn = document.createElement("button");
-    ch1Btn.className = "util-btn";
-    ch1Btn.textContent = "Ch.1 Sandbox";
-    ch1Btn.addEventListener("click", () => {
-      clearLocalStorageSave();
-      this.engine.enterChapter1Sandbox();
-      if (this.engine.settings.autosave) {
-        saveToLocalStorage(this.engine.exportSave());
-      }
-      this.lastSavedLabel = "ch.1";
-      this.renderAll();
-    });
-
-    center.append(ch0Btn, ch1Btn);
-
     const right = document.createElement("div");
     right.className = "utility-group";
 
@@ -278,7 +270,12 @@ export class GameApp {
     });
 
     right.append(autoLabel, ver, delBtn);
-    this.utilityBar.append(left, center, right);
+    if (this.devSlot) {
+      this.utilityBar.append(left, this.devSlot, right);
+      this.updateDevBar?.();
+    } else {
+      this.utilityBar.append(left, right);
+    }
   }
 }
 

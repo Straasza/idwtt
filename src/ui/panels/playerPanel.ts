@@ -3,8 +3,11 @@ import { ALL_EQUIP_SLOTS } from "../../engine/types.ts";
 import { escapeHtml, formatInt, formatStat, SLOT_LABELS } from "../format.ts";
 import type { TooltipController } from "../tooltip.ts";
 
+export type StatsSnapPreviewMode = "base" | "full" | null;
+
 export class PlayerPanel {
   private lastStructKey = "";
+  private snapPreview: StatsSnapPreviewMode = null;
   private hpFillEl: HTMLElement | null = null;
   private hpLabelEl: HTMLElement | null = null;
   private enFillEl: HTMLElement | null = null;
@@ -20,7 +23,17 @@ export class PlayerPanel {
     private readonly tooltip: TooltipController,
   ) {}
 
+  setSnapPreview(mode: StatsSnapPreviewMode): void {
+    this.snapPreview = mode;
+  }
+
+  getSnapPreview(): StatsSnapPreviewMode {
+    return this.snapPreview;
+  }
+
   private isExpanded(): boolean {
+    if (this.snapPreview === "base") return false;
+    if (this.snapPreview === "full") return true;
     const p = this.engine.player;
     return (
       this.engine.getFlag("combatStatsUnlocked", false) ||

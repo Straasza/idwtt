@@ -5,12 +5,12 @@
     "noUncheckedIndexedAccess": true
   },
   "tasks": {
-    "check": "deno check src/main.ts scripts/build_graph.ts tests/engine_test.ts tests/content_verify_test.ts",
+    "check": "deno check src/main.ts src/main.dev.ts scripts/build_graph.ts tests/engine_test.ts tests/content_verify_test.ts",
     "test": "deno test tests/",
     "build": "deno bundle --platform browser --minify --sourcemap -o dist/bundle.js src/main.ts",
-    "build:dev": "deno bundle --platform browser --sourcemap -o dist/bundle.js src/main.ts",
+    "build:dev": "deno bundle --platform browser --sourcemap -o dist/bundle.js src/main.dev.ts",
     "graph": "deno run --allow-write=dist scripts/build_graph.ts",
-    "watch": "deno bundle --platform browser --sourcemap --watch -o dist/bundle.js src/main.ts",
+    "watch": "deno bundle --platform browser --sourcemap --watch -o dist/bundle.js src/main.dev.ts",
     "serve": "python3 scripts/preview_server.py --host 127.0.0.1 --port 8000",
     "lint": "deno lint src/ scripts/ tests/",
     "fmt": "deno fmt src/ scripts/ tests/"

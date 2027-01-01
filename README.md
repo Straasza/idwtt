@@ -21,12 +21,25 @@ deno task check
 # Run headless engine tests + static content integrity verifier
 deno task test
 
-# Build minified browser bundle -> dist/bundle.js
+# Lint TypeScript sources and tests
+deno task lint
+
+# Build production browser bundle (no dev toolbar) -> dist/bundle.js
 deno task build
 
-# Watch mode for active development
+# Build development browser bundle (with private DEV toolbar) -> dist/bundle.js
+deno task build:dev
+
+# Generate dev-only interactive state-graph visualizer -> dist/graph.html
+deno task graph
+
+# Watch mode for active development (includes DEV toolbar)
 deno task watch
 
 # Serve locally on http://127.0.0.1:8000
 deno task serve
 ```
+
+## Commit Convention
+
+Commit subjects use `<Area>: <Summary>` (e.g., `Engine:`, `Dialogue:`, `UI:`, `UX:`, `Market:`, `Chapter 0:`, `Dev:`, `CI:`, `Initial setup:`) or `Release vX.Y.Z` for releases, with multi-line bulleted bodies so `git log` reads directly as a changelog.

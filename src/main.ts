@@ -7,9 +7,6 @@ function boot(): void {
   const engine = new GameEngine(content);
   const app = new GameApp(engine);
   app.start();
-
-  // Expose engine on window for convenient live debugging in DevTools.
-  (globalThis as unknown as { __game?: GameEngine }).__game = engine;
 }
 
 if (document.readyState === "loading") {
